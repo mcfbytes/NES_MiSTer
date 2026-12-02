@@ -63,8 +63,8 @@
 // (lw_osd.sv, osd.v). EVT raises hps_io's core->host flags (status, block request, info, upload) as causes on its
 // own line. LANE replays ordered link frames onto sys_top's link nets and can capture their replies; its CAUSE
 // (played, reply, drop) is on its own line.
-// LW_DIAG=0 (shipping) compiles out SCRATCH (reads 0, writes ignored) and lw_sector's diagnostics; LW_DIAG=1
-// (debug builds) keeps them.
+// MISTER_LW_DIAG (debug builds) adds SCRATCH and lw_sector's diagnostics; without it SCRATCH reads 0 and its
+// writes are ignored.
 // See docs/LW_BRIDGE.md for the register map and the adoption recipe.
 
 module lw_sys_window #(
@@ -92,7 +92,13 @@ module lw_sys_window #(
 	parameter [31:0] SAVE1_FRAME = 32'd256,
 	parameter [31:0] SAVE1_LBA_BITS = 32'd32,
 	// LANE block (sys_top.v sets it with MISTER_LW_LANE): 1 = build the frame lane and list its entry.
-	parameter        LANE_EN   = 0
+	parameter        LANE_EN   = 0,
+	// The OCRAM SECTOR feeder (sys_top.v sets it with MISTER_OCRAM_SECTOR_SLOT): 1 = the primary slot's to-core bits
+	// of HPS_BUS take the xsec_* inputs; no SECTOR entry is listed. With SEC_EN the build stops.
+	parameter        SEC_EXT   = 0,
+	// The OCRAM mount slots (sys_top.v sets it with MISTER_OCRAM_MOUNT0_SLOT, _MOUNT1_SLOT; beside SEC_EXT): bit
+	// i = 1, save slot i's to-core bits of HPS_BUS take the xmnt_* inputs. Its save-slot entry is not listed.
+	parameter  [1:0] MNT_EXT   = 2'd0
 )
 (
 	input wire         clk,          // clk_100m
@@ -130,14 +136,27 @@ module lw_sys_window #(
 	input wire         osd_view,     // clk_sys: GPO[31], 1 = the link's I/O view
 	output wire        osd_we,       // clk_sys: one byte of every osd's osd_buffer (lw_osd.sv)
 	output wire [12:0] osd_addr,
-	output wire  [7:0] osd_byte
-);
+	output wire  [7:0] osd_byte,
 
-`ifdef LW_DIAG
-localparam        DIAG     = `LW_DIAG;
-`else
-localparam        DIAG     = 0;
-`endif
+	// The OCRAM SECTOR feeder (hps_ocram_rx.sv), on clk_sys: its nets to and from the primary slot's bits
+	input wire         xsec_en,      // en_sys
+	input wire         xsec_ack,
+	input wire         xsec_wr,
+	input wire  [15:0] xsec_dat,
+	input wire  [13:0] xsec_adr,
+	output wire        xsec_reset,   // HPS_BUS[132]
+	output wire        xsec_hps_ack, // [133]
+	output wire        xsec_req,     // [134], with the mux's and the mark's presence
+	output wire [31:0] xsec_lba,     // [166:135]
+	output wire        xsec_commit,  // [380]
+	// The OCRAM mount slots' bits, {save slot 1, save slot 0} (MNT_EXT)
+	input wire   [1:0] xmnt_en,      // en_sys
+	input wire   [1:0] xmnt_ack,
+	output wire  [1:0] xmnt_hps_ack, // [202], [167]
+	output wire  [1:0] xmnt_rd,      // [204], [169], with the mux's and the mark's presence
+	output wire  [1:0] xmnt_wr,      // [203], [168], likewise
+	output wire [63:0] xmnt_lba      // [236:205], [201:170]
+);
 
 // The window (absolute LW offset and size: the `SYS_LW_CAPS token's two numbers) and its blocks, window-relative.
 // Every block is aligned to its size.
@@ -218,10 +237,26 @@ localparam [255:0] LANE_OPS = (256'd1 << 8'h01) | (256'd1 << 8'h1C) | (256'd1 <<
                               (256'd1 << 8'h33) | (256'd1 << 8'h3B);
 localparam [31:0] LANE_CAPS = 32'h0000_0003;
 
-// PAD kind words K0-K7: the honoured-opcode bitmap; K8 {spinner FIFO depth, keyed slots}.
+// PAD kind words K0-K7: the honoured-opcode bitmap; K8 {spinner FIFO depth, keyed slots}; K9 bit 0: the link's
+// pad arm is not built (MISTER_DISABLE_SPI_PAD in hps_io.sv), so the pads have no path but this block; K9 bit 1
+// (PROVISIONAL): the link's key, mouse and trigger arms are not built (MISTER_DISABLE_SPI_KBM). MISTER_LW_KBM adds
+// 0x04, 0x05 (K0 bits 4, 5) and 0x46 (K2 bit 6); K8 is unchanged (its FIFO depth is the event FIFO's).
+`ifdef MISTER_DISABLE_SPI_PAD
+localparam [31:0] PAD_K9_P  = 32'd1;
+`else
+localparam [31:0] PAD_K9_P  = 32'd0;
+`endif
+`ifdef MISTER_DISABLE_SPI_KBM
+localparam [31:0] PAD_K9    = PAD_K9_P | 32'd2;
+`else
+localparam [31:0] PAD_K9    = PAD_K9_P;
+`endif
 localparam [255:0] PAD_OPS = (256'd1 << 8'h02) | (256'd1 << 8'h03) |
                              (256'd1 << 8'h10) | (256'd1 << 8'h11) |
                              (256'd1 << 8'h12) | (256'd1 << 8'h13) |
+`ifdef MISTER_LW_KBM
+                             (256'd1 << 8'h04) | (256'd1 << 8'h05) | (256'd1 << 8'h46) |
+`endif
                              (256'd1 << 8'h1A) | (256'd1 << 8'h3D);
 
 // The header's read/write words, as word indices of the directory page.
@@ -262,7 +297,9 @@ reg      [7:0] n_hrst  = 0, n_freed = 0;
 reg            hrst_d  = 1'b1;        // lw_hrst is high from configuration: configuration is no rise
 wire           quiet;                 // every enable link lets an ENABLE through
 
+`ifdef MISTER_LW_DIAG
 reg [31:0] scratch = 0;
+`endif
 
 // Selects: high address bits against a constant, read and write side alike, for listed blocks only.
 wire        r_dir  = lw_raddr[20:12] == DIR_A[20:12];
@@ -383,7 +420,7 @@ endfunction
 
 // The kind words, K0 first.
 function automatic [31:0] pad_kw(input [4:0] k);
-	pad_kw = (k < 5'd8) ? PAD_OPS[{k[2:0], 5'd0} +: 32] : (k == 5'd8) ? {16'd16, 16'd24} : 32'd0;
+	pad_kw = (k < 5'd8) ? PAD_OPS[{k[2:0], 5'd0} +: 32] : (k == 5'd8) ? {16'd16, 16'd24} : (k == 5'd9) ? PAD_K9 : 32'd0;
 endfunction
 
 // SECTOR: K0 {FIFO entries, 0, strobe gap}, K1 {BLKSZ[10:8], wide[0]} (hps_io's io_wide), K2 the descriptors that
@@ -415,6 +452,9 @@ function automatic [31:0] osd_kw(input [4:0] k);
 	case (k)
 		5'd0:    osd_kw = {OSD_ROWS, 16'd256};                 // {rows, bytes per row}
 		5'd1:    osd_kw = {16'd1 << OSD_AW, 16'd0};            // FIFO entries
+`ifdef MISTER_DISABLE_SPI_OSD
+		5'd2:    osd_kw = 32'd1;                               // bit 0: the link's row writes are not built (osd.v)
+`endif
 		default: osd_kw = 32'd0;
 	endcase
 endfunction
@@ -464,7 +504,9 @@ always @(*) begin
 		4'd6:    dir_rdata = ena_rd;                         // ENABLE
 		4'd8:    dir_rdata = pending;
 		4'd9:    dir_rdata = owned_w;                        // OWNED
-		4'd10:   dir_rdata = DIAG ? scratch : 32'd0;
+`ifdef MISTER_LW_DIAG
+		4'd10:   dir_rdata = scratch;
+`endif
 		4'd11:   dir_rdata = open_w;                         // OPEN: each listed block takes stores now
 		4'd12:   dir_rdata = line_en;                        // LINE_EN
 		4'd13:   dir_rdata = {16'd0, n_freed, n_hrst};       // RESETS
@@ -478,14 +520,16 @@ assign lw_rdata = ({32{r_dir}}  & dir_rdata)  | ({32{r_sec}} & sec_rdata) | ({32
                   ({32{r_osd}}  & osd_rdata)  | ({32{r_lane}} & lane_rdata) | ({32{r_pad}} & pad_rdata) |
                   ({32{r_none}} & 32'hDEADBEEF);
 
+`ifdef MISTER_LW_DIAG
 always @(posedge clk) begin
-	if (DIAG && wr && w_dir && lw_waddr[11:0] == 12'h028) begin
+	if (wr && w_dir && lw_waddr[11:0] == 12'h028) begin
 		if (lw_be[0]) scratch[ 7: 0] <= lw_wdata[ 7: 0];
 		if (lw_be[1]) scratch[15: 8] <= lw_wdata[15: 8];
 		if (lw_be[2]) scratch[23:16] <= lw_wdata[23:16];
 		if (lw_be[3]) scratch[31:24] <= lw_wdata[31:24];
 	end
 end
+`endif
 
 // HPS_BUS's to-core bits not driven by a block below: the PAD store [94:46], SECTOR's [131:95].
 wire [48:0] pad_q;
@@ -500,7 +544,9 @@ assign hps_lw[96]      = sec_ack;
 assign hps_lw[97]      = sec_wr;                         // the shared strobe, its data and address
 assign hps_lw[113:98]  = sec_dat;
 assign hps_lw[127:114] = sec_adr;
-assign hps_lw[131:128] = {sec_xack[1], sec_xen[1], sec_xack[0], sec_xen[0]};   // the save slots' en_sys, ack
+// the save slots' en_sys, ack; a slot the OCRAM feeder serves takes its bits
+assign hps_lw[131:128] = {MNT_EXT[1] ? xmnt_ack[1] : sec_xack[1], MNT_EXT[1] ? xmnt_en[1] : sec_xen[1],
+                          MNT_EXT[0] ? xmnt_ack[0] : sec_xack[0], MNT_EXT[0] ? xmnt_en[0] : sec_xen[0]};
 
 generate
 `ifdef MISTER_LW_PAD
@@ -565,7 +611,7 @@ if (SEC_EN) begin : sec
 		$finish;
 	end
 	// synthesis translate_on
-	lw_sector #(.SLOT(SEC_SLOT[7:0]), .FRAME(SEC_FRAME[12:0]), .BLKSZ(BLKSZ), .AW(SEC_AW), .DIAG(DIAG),
+	lw_sector #(.SLOT(SEC_SLOT[7:0]), .FRAME(SEC_FRAME[12:0]), .BLKSZ(BLKSZ), .AW(SEC_AW),
 	            .XSLOT0(SAVE0_SLOT[3:0]), .XSLOT1(SAVE1_SLOT[3:0]), .XFRAME0(SAVE0_FRAME[12:0]),
 	            .XFRAME1(SAVE1_FRAME[12:0]), .XLB0(SAVE0_LBA_BITS[5:0]), .XLB1(SAVE1_LBA_BITS[5:0]),
 	            .GAP(SEC_GAP[3:0])) sector
@@ -602,15 +648,33 @@ else begin : nosec
 	assign sec_open   = 1'b0;
 	assign sec_owned  = 1'b0;
 	assign sec_idle   = 1'b1;
-	assign sec_en_sys = 1'b0;
-	assign sec_ack    = 1'b0;
-	assign sec_wr     = 1'b0;
-	assign sec_dat    = 16'd0;
-	assign sec_adr    = 14'd0;
+	// with SEC_EXT the OCRAM feeder drives the primary's bits; the assigns above stay the one driver of each
+	assign sec_en_sys = SEC_EXT ? xsec_en  : 1'b0;
+	assign sec_ack    = SEC_EXT ? xsec_ack : 1'b0;
+	assign sec_wr     = SEC_EXT ? xsec_wr  : 1'b0;
+	assign sec_dat    = SEC_EXT ? xsec_dat : 16'd0;
+	assign sec_adr    = SEC_EXT ? xsec_adr : 14'd0;
 	assign sec_xen    = 2'd0;
 	assign sec_xack   = 2'd0;
 end
+// both SECTOR macros: two feeders for one slot's bits; the build stops here
+if (SEC_EN && SEC_EXT) begin : sec2
+	sector_slot_on_two_feeders guard();
+end
 endgenerate
+
+// The OCRAM feeder's view of the primary slot: the mux's request (wired by its presence and the mark's) and LBA.
+assign xsec_reset   = SEC_EXT ? hps_lw[132] : 1'b0;
+assign xsec_hps_ack = SEC_EXT ? hps_lw[133] : 1'b0;
+assign xsec_req     = SEC_EXT ? hps_lw[134] & pres_sec[0] & pres_cmt : 1'b0;
+assign xsec_lba     = SEC_EXT ? hps_lw[166:135] : 32'd0;
+assign xsec_commit  = SEC_EXT ? hps_lw[380] : 1'b0;
+// and of the mount slots
+wire  [1:0] mnt_wired = MNT_EXT & pres_sec[2:1] & {2{pres_cmt}};
+assign xmnt_hps_ack = MNT_EXT & {hps_lw[202], hps_lw[167]};
+assign xmnt_rd      = mnt_wired & {hps_lw[204], hps_lw[169]};
+assign xmnt_wr      = mnt_wired & {hps_lw[203], hps_lw[168]};
+assign xmnt_lba     = {MNT_EXT[1] ? hps_lw[236:205] : 32'd0, MNT_EXT[0] ? hps_lw[201:170] : 32'd0};
 
 generate
 `ifdef MISTER_LW_LANE

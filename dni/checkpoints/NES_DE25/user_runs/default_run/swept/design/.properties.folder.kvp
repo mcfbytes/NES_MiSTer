@@ -1,0 +1,5 @@
+22 serialization::archive 20 0 1 0 0 3 0 0 0 17 dms:cdms:sub_type 0 0 1 0
+0 5 6 design 25 dms:cdms:design_db_states
+1 8 0 0 0 0 7 1 0
+2 2 0 1 0 19 dms:property:top_db
+3 5 14 root_partition

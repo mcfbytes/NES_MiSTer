@@ -1,0 +1,14 @@
+22 serialization::archive 20 0 1 0 0 14 0 0 0 19 agilex_hps.sopcinfo 0 0 10 text_model 0 0 0 1 1 
+ 22 alt_sld_fab_0.sopcinfo 10 text_model 0 1 1 
+ 21 de25_clkgate.sopcinfo 10 text_model 0 1 1 
+ 23 de25_pll_audio.sopcinfo 10 text_model 0 1 1 
+ 22 de25_pll_core.sopcinfo 10 text_model 0 1 1 
+ 21 de25_pll_ddr.sopcinfo 10 text_model 0 1 1 
+ 21 de25_pll_pix.sopcinfo 10 text_model 0 1 1 
+ 23 emif_io96b_hps.sopcinfo 10 text_model 0 1 1 
+ 50 emif_io96b_hps_emif_io96b_hps_510_z7xh4ha.sopcinfo 10 text_model 0 1 1 
+ 64 emif_io96b_hps_emif_io96b_hps_510_z7xh4ha_emif_0_lpddr4.sopcinfo 10 text_model 0 1 1 
+ 64 emif_io96b_hps_emif_io96b_hps_510_z7xh4ha_refclk_bridge.sopcinfo 10 text_model 0 1 1 
+ 62 emif_io96b_hps_emif_io96b_hps_510_z7xh4ha_refclk_gpio.sopcinfo 10 text_model 0 1 1 
+ 19 hps_subsys.sopcinfo 10 text_model 0 1 1 
+ 25 user_rst_clkgate.sopcinfo 10 text_model 0 1 1 

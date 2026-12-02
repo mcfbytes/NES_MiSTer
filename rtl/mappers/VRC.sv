@@ -1,6 +1,7 @@
 // Konami VRC Mappers
 
 // VRC1 (75)
+import regs_savestates::*;
 module VRC1(
 	input        clk,         // System clock
 	input        ce,          // M2 ~cpu_clk
@@ -46,7 +47,7 @@ assign audio_b      = enable ? {1'b0, audio_in[15:1]} : 16'hZ;
 wire [21:0] prg_aout, chr_aout;
 wire prg_allow;
 wire chr_allow;
-wire vram_a10;
+logic vram_a10;
 wire vram_ce;
 reg [15:0] flags_out = {12'h0, 1'b1, 3'b0};
 
@@ -305,7 +306,7 @@ assign audio_b      = enable ? {1'b0, audio_in[15:1]} : 16'hZ;
 wire [21:0] prg_aout, chr_aout;
 wire prg_allow;
 wire chr_allow;
-wire vram_a10;
+logic vram_a10;
 wire vram_ce;
 wire irq;
 reg [15:0] flags_out = {12'h0, 1'b1, 3'b0};
@@ -1088,6 +1089,9 @@ module vrc6_mixed (
 	output      [63:0]  SaveStateBus_Dout
 );
 
+wire [3:0] vrc6sq1_out;
+wire [3:0] vrc6sq2_out;
+wire [4:0] vrc6saw_out;
 vrc6sound snd_vrc6 (
 	.clk(clk),
 	.ce(ce),
@@ -1111,9 +1115,6 @@ vrc6sound snd_vrc6 (
 //sound
 //    wire [5:0] vrc6_out;
 //	assign exp6 = 0;
-	wire [3:0] vrc6sq1_out;
-	wire [3:0] vrc6sq2_out;
-	wire [4:0] vrc6saw_out;
 
 	// VRC6 sound is mixed before amplification, and them amplified linearly
 	wire [5:0] exp_audio = vrc6sq1_out + vrc6sq2_out + vrc6saw_out;
@@ -1327,7 +1328,7 @@ module VRC5(
 	input         Savestate_MAPRAMRdEn,    
 	input         Savestate_MAPRAMWrEn,    
 	input  [7:0]  Savestate_MAPRAMWriteData,
-	output [7:0]  Savestate_MAPRAMReadData
+	output logic [7:0]  Savestate_MAPRAMReadData
 );
 
 assign prg_aout_b   = enable ? prg_aout : 22'hZ;
@@ -1347,7 +1348,7 @@ wire [7:0] prg_dout;
 wire prg_allow;
 wire chr_allow;
 wire [7:0] chr_dout;
-wire vram_a10;
+logic vram_a10;
 wire vram_ce;
 wire irq;
 wire [15:0] flags_out = {12'h0, 1'b1, 1'b0, prg_bus_write, has_chr_dout};
@@ -1362,7 +1363,7 @@ reg ppu_bkg;
 reg [2:0] attributes;
 reg [6:0] JIS_col;
 reg [6:0] JIS_row;
-wire [6:0] prg_tmp;
+logic [6:0] prg_tmp;
 wire overdump = (flags[13:11] == 3'd5); // 256KB chr is an overdump; use alternate mapping
 
 // Block RAM, otherwise we need to time multiplex..

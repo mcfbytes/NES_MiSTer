@@ -201,11 +201,11 @@ reg is_even_frame = 0; // 1 indicates even frame.
 assign evenframe = is_even_frame;
 
 // Dendy is 291 to 310
-wire [8:0] vblank_start_sl;
-wire [8:0] vblank_end_sl;
-wire [8:0] vsync_start_sl;
+logic [8:0] vblank_start_sl;
+logic [8:0] vblank_end_sl;
+logic [8:0] vsync_start_sl;
 wire [8:0] last_sl;
-wire skip_en;
+logic skip_en;
 reg [3:0] rendering_sr;
 
 always_comb begin
@@ -489,7 +489,7 @@ module OAMEval(
 	input         Savestate_OAMRdEn,
 	input         Savestate_OAMWrEn,
 	input  [7:0]  Savestate_OAMWriteData,
-	output [7:0]  Savestate_OAMReadData
+	output logic [7:0]  Savestate_OAMReadData
 );
 
 wire [63:0] SS_OAMEVAL;
@@ -963,7 +963,7 @@ wire [3:0] y_f = temp_y[3:0] ^ {flip_y, flip_y, flip_y, flip_y};
 assign load = {load_pix1, load_pix2, load_x, load_attr};
 assign load_in = {pix1_latch, pix2_latch, load_temp, load_temp[1:0], load_temp[5]};
 
-wire [7:0] load_temp;
+logic [7:0] load_temp;
 always_comb begin
 	case (count)
 		0: load_temp = temp_y;
@@ -1195,7 +1195,7 @@ module debug_dots(
 	input w2006,
 	input r2007,
 	input w2007,
-	output [5:0] new_color
+	output logic [5:0] new_color
 );
 
 always_comb begin
@@ -1309,7 +1309,7 @@ module PPU(
 	input         write,            // write
 	output reg    nmi,              // one while inside vblank
 	output        vram_r,           // read from vram active
-	output        vram_r_ex,        // use extra sprite address
+	output        logic vram_r_ex,        // use extra sprite address
 	output        vram_w,           // write to vram active
 	output [13:0] vram_addr,        // vram address
 	output [13:0] vram_a_ex,        // vram address for extra sprites
@@ -1430,7 +1430,7 @@ wire is_vbe_sl;
 
 wire clear_signal = is_pre_render_line;
 
-wire [13:0] vram_a;
+logic [13:0] vram_a;
 reg [7:0] vram_a_byte;
 
 ClockGen clock(
@@ -1467,6 +1467,9 @@ defparam clock.USE_SAVESTATE = 1;
 wire [14:0] vram;
 wire [2:0] fine_x_scroll;
 
+wire vram_r_ppudata, vram_r_ppudata_d;
+wire vram_w_ppudata, vram_w_ppudata_d;
+wire [7:0] ppu_dbus;
 VramAddressGen vram0(
 	.clk           (clk),
 	.ce            (ce),
@@ -1503,6 +1506,7 @@ wire out_of_clip = cycle > 8'd8;
 // Cycle 0 is excluded because the H_LT_256R signal is delayed by a pixel, so 0 is missed.
 wire bgp_en = ((in_visible_frame || (cycle >= 321 && cycle <= 336))) && rendering_enabled;
 
+wire [7:0] vram_din;
 BgPainter bg_painter(
 	.clk            (clk),
 	.pclk0          (ce),
@@ -1528,6 +1532,9 @@ wire masked_sprites;
 
 wire [8:0] scanline_nopr = is_pre_render_line ? (pal_or_dendy ? 9'd311 : 9'd261) : scanline;
 
+wire [7:0] oam_bus;
+wire sprite_overflow;
+wire obj0_on_line;
 OAMEval spriteeval (
 	.clk               (clk),
 	.ce                (ce),
@@ -1564,9 +1571,6 @@ OAMEval spriteeval (
 );
 
 
-wire [7:0] oam_bus;
-wire sprite_overflow;
-wire obj0_on_line; // True if sprite#0 is included on the current line
 
 wire [4:0] obj_pixel_noblank;
 wire [12:0] sprite_vram_addr;
@@ -1745,14 +1749,14 @@ always_comb begin
 end
 
 // Read from VRAM, either when user requested a manual read, or when we're generating pixels.
-wire vram_r_ppudata = read_2007_delayed[2];
-wire vram_r_ppudata_d = read_2007_delayed[3];
-wire vram_w_ppudata = write_2007_delayed[2];
-wire vram_w_ppudata_d = write_2007_delayed[3];
+assign vram_r_ppudata = read_2007_delayed[2];
+assign vram_r_ppudata_d = read_2007_delayed[3];
+assign vram_w_ppudata = write_2007_delayed[2];
+assign vram_w_ppudata_d = write_2007_delayed[3];
 
 wire ALE = (is_rendering_d && ~read_cycle) | (read_2007_delayed[1] || write_2007_delayed[1]);
 
-wire [7:0] vram_din = vram_r ? vram_dbus_in : (vram_w ? vram_dout : (ALE ? vram_a[7:0] : vram_dbus_in));
+assign vram_din = vram_r ? vram_dbus_in : (vram_w ? vram_dout : (ALE ? vram_a[7:0] : vram_dbus_in));
 
 // The true and proper logic is that it will read if rendering is enabled and the previous cycle was odd.
 // this is important when you go from 340->0 or 339->0.
@@ -1850,6 +1854,7 @@ vs_edge_mask_color edge_mask_color_lut
 	.color_out(edge_mask_color)
 );
 
+wire [5:0] color0;
 debug_dots debug_d(
 	.enable     (debug_dots),
 	.color      (color0),
@@ -1868,7 +1873,7 @@ debug_dots debug_d(
 	.new_color  (color)
 );
 
-wire [5:0] color0 = (not_grayscale ? color_pipe[0] : {color_pipe[0][5:4], 4'b0});
+assign color0 = (not_grayscale ? color_pipe[0] : {color_pipe[0][5:4], 4'b0});
 wire [5:0] color1 = (mask_right | mask_left | mask_pal) ? edge_mask_color : color2;
 
 wire clear_nmi = (clear_signal | (read && ppu_ain == 2));
@@ -1886,7 +1891,7 @@ vs_ppu_register_decode vs_register_decode
 	.status_data(ppu_status_data)
 );
 
-wire [7:0] ppu_dbus =
+assign ppu_dbus =
 	write ? din :
 	read ? (
 		(ppu_ain == 2) ? ppu_status_data : // PPUSTATUS

@@ -1,4 +1,5 @@
 // 69 - Sunsoft FME-7
+import regs_savestates::*;
 module Mapper69(
 	input        clk,         // System clock
 	input        ce,          // M2 ~cpu_clk
@@ -214,6 +215,7 @@ module SS5b_mixed (
 	output      [63:0]  SaveStateBus_Dout
 );
 
+wire [15:0] exp_out;
 SS5b_audio snd_5b (
 	.clk(clk),
 	.ce(ce),
@@ -236,7 +238,6 @@ SS5b_audio snd_5b (
 // The expansion audio is much louder than APU audio, so we reduce it to 68% prior to
 // mixing.
 
-wire [15:0] exp_out;
 wire [15:0] exp_adj = (|exp_out[15:14] ? 16'hFFFF : {exp_out[13:0], exp_out[1:0]});
 wire [16:0] audio_mix = audio_in + (exp_adj + exp_adj[15:1]);
 
@@ -394,7 +395,7 @@ end else if (ce) begin
 
 end
 
-wire output_a, output_b, output_c;
+logic output_a, output_b, output_c;
 
 always_comb begin
 	case ({tone_dis_a, noise_dis_a})
@@ -529,7 +530,7 @@ assign audio_b      = enable ? {1'b0, audio_in[15:1]} : 16'hZ;
 wire [21:0] prg_aout, chr_aout;
 wire prg_allow;
 wire chr_allow;
-wire vram_a10;
+logic vram_a10;
 wire vram_ce;
 reg irq;
 reg [15:0] flags_out = {12'h0, 1'b1, 3'b0};
@@ -709,9 +710,9 @@ assign audio_b      = enable ? {1'b0, audio_in[15:1]} : 16'hZ;
 
 wire [21:0] prg_aout, chr_aout;
 wire prg_allow;
-wire ram_enable;
+logic ram_enable;
 wire chr_allow;
-wire vram_a10;
+logic vram_a10;
 wire vram_ce;
 reg [15:0] flags_out = {12'h0, 1'b1, 3'b0};
 

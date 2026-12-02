@@ -1,6 +1,7 @@
 // Rewritten 6/4/2020 by Kitrinx
 // This code is GPLv3.
 
+import regs_savestates::*;
 module LenCounterUnit (
 	input  logic       clk,
 	input  logic       reset,
