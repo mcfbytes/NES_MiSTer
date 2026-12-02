@@ -23,7 +23,11 @@ module sdram
 (
 
 	// interface to the MT48LC16M16 chip
+`ifdef MISTER_DE25
+	inout      [15:0] SDRAM_DQ,   // 16 bit bidirectional data bus
+`else
 	inout  reg [15:0] SDRAM_DQ,   // 16 bit bidirectional data bus
+`endif
 	output reg [12:0] SDRAM_A,    // 13 bit multiplexed address bus
 	output reg        SDRAM_DQML, // byte mask
 	output reg        SDRAM_DQMH, // byte mask
@@ -38,6 +42,9 @@ module sdram
 	// cpu/chipset interface
 	input             init,			// init signal after FPGA config to initialize RAM
 	input             clk,			// sdram is accessed at up to 128MHz
+`ifdef MISTER_DE25
+	input             clk_ph,		// clk at the phase SDRAM_CLK needs (the core's pll, de25/core_mhz)
+`endif
 
 	input      [24:0] ch0_addr,
 	input             ch0_rd,
@@ -95,14 +102,22 @@ reg        ram_req=0;
 
 wire [2:0] rd,wr;
 
+`ifdef MISTER_DE25
+// SDRAM_DQ is a wire on this board: the output data and its enable are registers (the pins' I/O registers)
+reg [15:0] dq_out;
+reg        dq_oe = 0;
+assign SDRAM_DQ = dq_oe ? dq_out : 16'bZ;
+`endif
+
 assign rd = {ch2_rd, ch1_rd, ch0_rd};
 assign wr = {ch2_wr, ch1_wr, ch0_wr};
 
 // access manager
+reg [24:1] last_a[3] = '{'1,'1,'1};
+
 always @(posedge clk) begin
 	reg old_ref;
 	reg  [2:0] old_rd,old_wr;//,rd,wr;
-	reg [24:1] last_a[3] = '{'1,'1,'1};
 
 	old_rd <= old_rd & rd;
 	old_wr <= old_wr & wr;
@@ -173,8 +188,8 @@ localparam MODE_PRE    = 2'b11;
 // initialization 
 reg [1:0] mode;
 reg [4:0] reset=5'h1f;
+reg       init_old=0;
 always @(posedge clk) begin
-	reg init_old=0;
 	init_old <= init;
 
 	if(init_old & ~init) reset <= 5'h1f;
@@ -207,10 +222,20 @@ always @(posedge clk) begin
 
 	if(state == STATE_START) SDRAM_BA <= (mode == MODE_NORMAL) ? bank : 2'b00;
 
+`ifdef MISTER_DE25
+	// the pins' I/O registers have no enable: the data register loads every clock, the enable is one expression
+	dq_out <= data;
+	dq_oe  <= ({ram_req,we,mode,state} == {2'b11, MODE_NORMAL, STATE_CONT});
+`else
 	SDRAM_DQ <= 'Z;
+`endif
 	casex({ram_req,we,mode,state})
 		{2'b1X, MODE_NORMAL, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
+`ifdef MISTER_DE25
+		{2'b11, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_WRITE;
+`else
 		{2'b11, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE, SDRAM_DQ} <= {CMD_WRITE, data};
+`endif
 		{2'b10, MODE_NORMAL, STATE_CONT }: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_READ;
 		{2'b0X, MODE_NORMAL, STATE_START}: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_AUTO_REFRESH;
 
@@ -276,6 +301,9 @@ end
 assign ss_out = {ch1_dout, ch0_dout};
 
 
+`ifdef MISTER_DE25
+de25_sdram_clk sdramclk(.clk(clk_ph), .SDRAM_CLK(SDRAM_CLK));
+`else
 altddio_out
 #(
 	.extend_oe_disable("OFF"),
@@ -300,5 +328,7 @@ sdramclk_ddr
 	.sclr(1'b0),
 	.sset(1'b0)
 );
+
+`endif
 
 endmodule

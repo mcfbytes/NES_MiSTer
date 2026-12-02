@@ -417,6 +417,8 @@ MMC4 mmc4(
 // Notes  : Uses expansion audio and PPU hacks. Could use a thorough review.   //
 // Games  : Castlevania III, Just Breed                                        //
 //*****************************************************************************//
+wire [15:0] mmc5_audio;
+wire [7:0] mmc5_data;
 MMC5 mmc5(
 	.clk        (clk),
 	.ce         (ce),
@@ -901,6 +903,7 @@ Mapper68 map68(
 // Notes  : Audio needs better mixing/processing                               //
 // Games  : Gimmick!, Barcode World, Hebereke                                  //
 //*****************************************************************************//
+wire [15:0] ss5b_audio;
 Mapper69 map69(
 	.clk        (clk),
 	.ce         (ce),
@@ -1737,6 +1740,7 @@ VRC5 vrc5(
 // Notes  : External audio needs to be mixed correctly.                        //
 // Games  : Akamajou Densetsu, Esper Dream 2, Mouryou Senki Madara             //
 //*****************************************************************************//
+wire [15:0] vrc6_audio;
 VRC6 vrc6(
 	.clk        (clk),
 	.ce         (ce),
@@ -1775,6 +1779,7 @@ VRC6 vrc6(
 // Notes  : Audio mixing needs evaluation                                      //
 // Games  : Lagrange Point, Tiny Toon Aventures 2 (j)                          //
 //*****************************************************************************//
+wire [15:0] vrc7_audio;
 VRC7 vrc7(
 	.clk        (clk),
 	.ce         (ce),
@@ -1806,6 +1811,8 @@ VRC7 vrc7(
 // Notes  : This mapper requires submappers for correct operation              //
 // Games  : Digital Devil Story, Battle Fleet, Famista                         //
 //*****************************************************************************//
+wire [15:0] n163_audio;
+wire [7:0] n163_data;
 N163 n163(
 	.clk        (clk),
 	.ce         (ce),
@@ -2305,6 +2312,8 @@ Mapper413 map413 (
 // Games  : Bio Miracle for audio, Various unlicensed games for compatibility. //
 //*****************************************************************************//
 tri0 [1:0] fds_diskside;
+wire [15:0] fds_audio;
+wire [7:0] fds_data;
 MapperFDS mapfds(
 	.clk        (clk),
 	.ce         (ce),
@@ -2388,7 +2397,6 @@ NSF nsfplayer(
 	.fds_din    (fds_data)
 );
 
-wire [15:0] ss5b_audio;
 SS5b_mixed snd_5bm (
 	.clk(clk),
 	.ce(ce),
@@ -2407,8 +2415,6 @@ SS5b_mixed snd_5bm (
 	.SaveStateBus_Dout (SaveStateBus_wired_or[13])
 );
 
-wire [15:0] n163_audio;
-wire [7:0] n163_data;
 namco163_mixed snd_n163 (
 	.clk(clk),
 	.ce(ce),
@@ -2436,8 +2442,6 @@ namco163_mixed snd_n163 (
 	.Savestate_MAPRAMReadData (SaveStateRAM_wired_or[0])
 );
 
-wire [15:0] mmc5_audio;
-wire [7:0] mmc5_data;
 mmc5_mixed snd_mmc5 (
 	.clk(clk),
 	.ce(ce),
@@ -2458,8 +2462,6 @@ mmc5_mixed snd_mmc5 (
 	.SaveStateBus_Dout (SaveStateBus_wired_or[17])
 );
 
-wire [15:0] fds_audio;
-wire [7:0] fds_data;
 fds_mixed snd_fds (
 	.clk(clk),
 	.ce(ce),
@@ -2479,7 +2481,6 @@ fds_mixed snd_fds (
 	.Savestate_MAPRAMReadData (SaveStateRAM_wired_or[3])
 );
 
-wire [15:0] vrc7_audio;
 vrc7_mixed snd_vrc7 (
 	.clk(clk),
 	.ce(ce),
@@ -2491,7 +2492,6 @@ vrc7_mixed snd_vrc7 (
 	.audio_out(vrc7_audio)
 );
 
-wire [15:0] vrc6_audio;
 vrc6_mixed snd_vrc6 (
 	.clk(clk),
 	.ce(ce),
@@ -2512,7 +2512,7 @@ vrc6_mixed snd_vrc6 (
 );
 
 
-wire [1023:0] me;
+logic [1023:0] me;
 
 always @* begin
 	me = 1024'd0;

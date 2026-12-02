@@ -35,9 +35,10 @@ assign selected_slot = ss_base;
 
 wire pressed = ps2_key[9];
 
+reg alt = 0;
+
 always @(posedge clk) begin
 	reg old_state;
-	reg alt = 0;
 	reg [1:0] old_st;
 
 	old_state <= ps2_key[10];

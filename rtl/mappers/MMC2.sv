@@ -1,6 +1,7 @@
 // MMC 2 and 4 mappers. These can probably be consolidated.
 
 // MMC2 mapper chip. PRG ROM: 128kB. Bank Size: 8kB. CHR ROM: 128kB
+import regs_savestates::*;
 module MMC2(
 	input        clk,         // System clock
 	input        ce,          // M2 ~cpu_clk

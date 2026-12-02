@@ -177,9 +177,9 @@ reg  hblank, vblank;
 reg  [8:0] h, v;
 wire [8:0] hc = disengaged ? h : count_h;
 wire [8:0] vc = disengaged ? v : count_v;
-wire [8:0] vblank_start, vblank_end, hblank_start, hblank_end, hsync_start, hsync_end;
-wire [8:0] vblank_start_sl, vblank_end_sl, vsync_start_sl;
-wire hblank_period;
+logic [8:0] vblank_start, vblank_end, hblank_start, hblank_end, hsync_start, hsync_end;
+logic [8:0] vblank_start_sl, vblank_end_sl, vsync_start_sl;
+logic hblank_period;
 
 always_comb begin
 	case (sys_type)

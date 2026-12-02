@@ -18,6 +18,7 @@
 // https://forums.nesdev.com/viewtopic.php?f=3&t=6100
 // https://forums.nesdev.com/viewtopic.php?f=3&t=14120
 
+import regs_savestates::*;
 module DmaController(
 	input clk,
 	input ce,
@@ -425,6 +426,10 @@ wire apu_reg_cs = (apu_cs && addr[4:0] == 5'h15);
 wire [7:0] apu_reg_value = {apu_dout[7:6], internal_bus_data[5], apu_dout[4:0]}; // Fill in the undriven bit with bus.
 wire [7:0] internal_data_bus = (apu_reg_cs ? apu_reg_value : from_data_bus);
 
+wire [63:0] SaveStateBus_Din;
+wire [9:0] SaveStateBus_Adr;
+wire SaveStateBus_wren, SaveStateBus_rst;
+wire loading_savestate;
 T65 cpu(
 	.mode   (0),
 	.BCD_en (0),
@@ -471,6 +476,7 @@ wire mr_int      = dma_aout_enable ? dma_read  : cpu_rnw;
 wire mw_int      = dma_aout_enable ? !dma_read : !cpu_rnw;
 wire get_ce, put_ce;
 
+wire apu_cs;
 DmaController dma(
 	.clk            (clk),
 	.ce             (cpu_ce),
@@ -498,7 +504,7 @@ DmaController dma(
 /**********************************************************/
 
 // The APU is part of the 2A03 and parts of it are not exposed to external busses.
-wire apu_cs = cpu_addr[15:5] == 11'b0100_0000_000;
+assign apu_cs = cpu_addr[15:5] == 11'b0100_0000_000;
 wire [7:0] apu_dout;
 wire [15:0] sample_apu;
 
@@ -617,6 +623,11 @@ assign scanline = (corepause_active) ? scanline_paused : scanline_ppu;
 
 wire signed [23:0] ppu_pin_a, ppu_pin_b;
 
+wire [7:0] Savestate_OAMAddr;
+wire Savestate_OAMRdEn;
+wire Savestate_OAMWrEn;
+wire [7:0] Savestate_OAMWriteData;
+wire [7:0] Savestate_OAMReadData;
 PPU ppu(
 	.clk              (clk),
 	.cs               (addr[15:13] == 3'b001 && phi2),
@@ -704,6 +715,12 @@ assign save_written = has_flashsaves ? (!prg_linaddr[24] && prg_write && prg_all
 
 assign mapper_has_flashsaves = has_flashsaves;
 
+wire Savestate_MAPRAMactive;
+wire [12:0] Savestate_MAPRAMAddr;
+wire Savestate_MAPRAMRdEn;
+wire Savestate_MAPRAMWrEn;
+wire [7:0] Savestate_MAPRAMWriteData;
+wire [7:0] Savestate_MAPRAMReadData;
 cart_top multi_mapper (
 	// FPGA specific
 	.clk               (clk),
@@ -874,9 +891,6 @@ assign SS_TOP_BACK[63:30] = 34'b0; // free to be used
 /*************       Savestates             ***************/
 /**********************************************************/
 
-wire [63:0] SaveStateBus_Din;
-wire [9:0] SaveStateBus_Adr;
-wire SaveStateBus_wren, SaveStateBus_rst;
 
 wire [7:0]  Savestate_RAMWriteData;
 wire [7:0]  Savestate_RAMReadData;
@@ -901,7 +915,6 @@ eReg_SavestateV #(SSREG_INDEX_TOP, SSREG_DEFAULT_TOP) iREG_SAVESTATE_TOP (clk, S
 
 wire [63:0] SaveStateBus_Dout  = SaveStateBus_wired_or[0] | SaveStateBus_wired_or[1] | SaveStateBus_wired_or[2] | SaveStateBus_wired_or[3] | SaveStateBus_wired_or[4] | SaveStateExt_Dout;
 
-wire loading_savestate;
 wire saving_savestate;
 wire sleep_savestates;
 wire sleep_rewind;
@@ -911,18 +924,16 @@ assign Savestate_SDRAMRdEn      = Savestate_RAMRdEn && (Savestate_RAMType > 1);
 assign Savestate_SDRAMWrEn      = Savestate_RAMWrEn && (Savestate_RAMType > 1);
 assign Savestate_SDRAMWriteData = Savestate_RAMWriteData;
 
-wire [7:0] Savestate_OAMAddr      = Savestate_RAMAddr[7:0];
-wire       Savestate_OAMRdEn      = Savestate_RAMRdEn && (Savestate_RAMType == 0);
-wire       Savestate_OAMWrEn      = Savestate_RAMWrEn && (Savestate_RAMType == 0);
-wire [7:0] Savestate_OAMWriteData = Savestate_RAMWriteData;
-wire [7:0] Savestate_OAMReadData;
+assign Savestate_OAMAddr = Savestate_RAMAddr[7:0];
+assign Savestate_OAMRdEn = Savestate_RAMRdEn && (Savestate_RAMType == 0);
+assign Savestate_OAMWrEn = Savestate_RAMWrEn && (Savestate_RAMType == 0);
+assign Savestate_OAMWriteData = Savestate_RAMWriteData;
 
-wire        Savestate_MAPRAMactive    = loading_savestate | saving_savestate;
-wire [12:0] Savestate_MAPRAMAddr      = Savestate_RAMAddr[12:0];
-wire        Savestate_MAPRAMRdEn      = Savestate_RAMRdEn && (Savestate_RAMType == 1);
-wire        Savestate_MAPRAMWrEn      = Savestate_RAMWrEn && (Savestate_RAMType == 1);
-wire [7:0]  Savestate_MAPRAMWriteData = Savestate_RAMWriteData;
-wire [7:0]  Savestate_MAPRAMReadData;
+assign Savestate_MAPRAMactive = loading_savestate | saving_savestate;
+assign Savestate_MAPRAMAddr = Savestate_RAMAddr[12:0];
+assign Savestate_MAPRAMRdEn = Savestate_RAMRdEn && (Savestate_RAMType == 1);
+assign Savestate_MAPRAMWrEn = Savestate_RAMWrEn && (Savestate_RAMType == 1);
+assign Savestate_MAPRAMWriteData = Savestate_RAMWriteData;
 
 assign Savestate_RAMReadData = (Savestate_RAMType == 0) ? Savestate_OAMReadData :
 										 (Savestate_RAMType == 1) ? Savestate_MAPRAMReadData :

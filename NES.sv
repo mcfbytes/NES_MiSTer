@@ -3,6 +3,7 @@
 //
 // MiSTer port: Copyright (C) 2017,2018 Sorgelig
 
+import regs_savestates::*;
 module emu
 (
 	`include "sys/emu_ports.vh"
@@ -39,6 +40,7 @@ always @(posedge CLK_VIDEO) begin
 end
 
 wire vga_de;
+wire [1:0] hide_overscan;
 video_freak video_freak
 (
 	.*,
@@ -173,7 +175,7 @@ wire [1:0] buttons;
 wire [127:0] status;
 
 wire arm_reset = status[0];
-wire [1:0] hide_overscan = status[68:67];
+assign hide_overscan = status[68:67];
 wire [3:0] palette2_osd = status[49:47];
 wire [6:0] default_expansion = mapper_flags[59:53];
 wire vs_player_left = vs_system && (default_expansion == 7'h05);
@@ -257,14 +259,14 @@ assign BUTTONS[0] = osd_btn;
 wire rom_loaded;
 
 reg osd_btn = 0;
+integer osd_timeout = 0;
 always @(posedge clk) begin : osd_block
-	integer timeout = 0;
 
 	if(!RESET) begin
 		osd_btn <= 0;
-		if(timeout < 61000000) begin
-			timeout <= timeout + 1;
-			if (timeout > 50000000)
+		if(osd_timeout < 61000000) begin
+			osd_timeout <= osd_timeout + 1;
+			if (osd_timeout > 50000000)
 				osd_btn <= ~rom_loaded;
 		end
 	end
@@ -297,6 +299,14 @@ wire        forced_scandoubler;
 
 wire [21:0] gamma_bus;
 
+wire info_req;
+wire [7:0] info;
+wire clk;
+wire [7:0] file_input;
+wire loader_clk;
+reg save_wait;
+wire [1:0] ss_slot;
+wire statusUpdate;
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
 	.clk_sys(clk),
@@ -357,13 +367,27 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 assign joyA = joyA_unmod[23] ? 23'b0 : joyA_unmod;
 
-wire       info_req = diskside_info || ss_info_req || auto_info_req;
-wire [7:0] info     = ss_info_req ? ss_info : auto_info_req ? 8'd18 : {1'b0,diskside} + 3'd1;
+assign info_req = diskside_info || ss_info_req || auto_info_req;
+assign info = ss_info_req ? ss_info : auto_info_req ? 8'd18 : {1'b0,diskside} + 3'd1;
 
 wire clock_locked;
 wire clk85;
-wire clk;
 
+`ifdef MISTER_DE25
+// The DE25-Nano's IOPLL is fixed Integer-N at the NTSC clocks (de25/core_mhz): clk85 = 85.909091 MHz, CLK_VIDEO
+// = clk85/2, clk = clk85/4, and clk85 again at +90 degrees for SDRAM_CLK. PAL runs on the NTSC clock (0.9% fast).
+wire clk85_sdram;
+pll pll
+(
+	.refclk(CLK_50M),
+	.rst(0),
+	.outclk_0(clk85),
+	.outclk_1(CLK_VIDEO),
+	.outclk_2(clk),
+	.outclk_3(clk85_sdram),
+	.locked(clock_locked)
+);
+`else
 pll pll
 (
 	.refclk(CLK_50M),
@@ -428,7 +452,7 @@ always @(posedge CLK_50M) begin : cfg_block
 		endcase
 	end
 end
-
+`endif
 
 // reset after download
 reg [7:0] download_reset_cnt;
@@ -521,12 +545,15 @@ reg [4:0] joypad1_data, joypad2_data;
 wire joy0_d0 = snac_p2 ? ~USER_IN[6] : joypad_bits[0];
 wire joy1_d0 = snac_p2 ? ~USER_IN[6] : joypad_bits2[0];
 
+logic [3:0] user_out_lo;
+assign USER_OUT[3:0] = user_out_lo;
+
 always_comb begin
 	if (raw_serial) begin
-		USER_OUT[0]  = joypad_out[0];
-		USER_OUT[1]  = ~joy_swap ? ~joypad_clock[1] : ~joypad_clock[0];
-		USER_OUT[2]  = snac_3d_glasses ? joypad_out[1] : 1'b1;
-		USER_OUT[3]  = ~joy_swap ? ~joypad_clock[0] : ~joypad_clock[1];
+		user_out_lo[0]  = joypad_out[0];
+		user_out_lo[1]  = ~joy_swap ? ~joypad_clock[1] : ~joypad_clock[0];
+		user_out_lo[2]  = snac_3d_glasses ? joypad_out[1] : 1'b1;
+		user_out_lo[3]  = ~joy_swap ? ~joypad_clock[0] : ~joypad_clock[1];
 		joypad1_data = {2'b0, mic, 1'b0, ~joy_swap ? joy0_d0 : ~USER_IN[5]};
 		joypad2_data = {serial_d4, snac_3d_glasses ? 1'b1 : ~USER_IN[2], 2'b00, ~joy_swap ? ~USER_IN[5] : joy1_d0};
 
@@ -534,10 +561,10 @@ always_comb begin
 		// the consumer Zapper D3/D4 lines on controller 1.
 		if (vs_zapper_en) joypad1_data[0] = vs_zapper_data;
 	end else begin
-		USER_OUT[0]  = 1'b1;
-		USER_OUT[1]  = 1'b1;
-		USER_OUT[2]  = 1'b1;
-		USER_OUT[3]  = 1'b1;
+		user_out_lo[0]  = 1'b1;
+		user_out_lo[1]  = 1'b1;
+		user_out_lo[2]  = 1'b1;
+		user_out_lo[3]  = 1'b1;
 
 		joypad1_data = {2'b0, mic, paddle_en & paddle_btn, joypad_bits[0]};
 		joypad2_data = joypad_bits2[0];
@@ -559,6 +586,7 @@ always @(posedge clk) mic_cnt <= (mic_cnt == 8'd250) ? 8'd0 : mic_cnt + 1'b1;
 
 wire fkeyb = status[53];
 wire [3:0] key_out;
+wire reset_nes;
 keyboard fkey(
 	.clk(clk),
 	.reset(reset_nes || !fkeyb),
@@ -570,6 +598,7 @@ keyboard fkey(
 
 assign {UART_RTS, UART_DTR} = 1;
 wire [15:0] uart_data;
+wire piano;
 miraclepiano miracle(
 	.clk(clk),
 	.reset(reset_nes || !piano),
@@ -588,6 +617,9 @@ wire zapper_mode = manual_lightgun_en ? status[33] : 1'b1;
 wire zapper_trigger_mode = manual_lightgun_en ? status[21] : 1'b1;
 assign vs_zapper_en = vs_system && (extend_serial_d4 || (!raw_serial && lightgun_en));
 
+wire trigger;
+wire light;
+wire [1:0] reticle;
 zapper zap (
 	.clk(clk),
 	.reset(reset_nes | ~lightgun_en),
@@ -616,16 +648,16 @@ vs_zapper_serializer vs_zapper (
 );
 
 reg [7:0] paddle = 0;
+reg [1:0] pdl_num = 0;
 always @(posedge clk) begin
 	reg [7:0] old_pdl[4];
-	reg [1:0] num = 0;
 
 	for(reg [2:0] i=0; i<4; i++) begin
 		old_pdl[i] <= pdl[i];
-		if($signed((pdl[i] - old_pdl[i])) > 4) num <= i[1:0];
+		if($signed((pdl[i] - old_pdl[i])) > 4) pdl_num <= i[1:0];
 	end
 
-	paddle <= pdl[num];
+	paddle <= pdl[pdl_num];
 end
 
 localparam [7:0] paddle_off = 32; //middle point for Chase HQ
@@ -664,9 +696,7 @@ always @(posedge clk) begin
 end
 
 // Loader
-wire [7:0] file_input;
 wire [7:0] loader_input = (loader_busy && !downloading) ? !nsf ? bios_data : nsf_data : file_input;
-wire       loader_clk;
 wire [24:0] loader_addr;
 wire [7:0] loader_write_data;
 reg loader_reset;
@@ -675,7 +705,7 @@ wire [63:0] loader_flags;
 reg  [63:0] mapper_flags;
 wire fds = (mapper_flags[7:0] == 8'h14);
 wire nsf = (loader_flags[7:0] == 8'h1F);
-wire piano = (mapper_flags[30]);
+assign piano = (mapper_flags[30]);
 wire [3:0] prg_nvram = mapper_flags[34:31];
 wire loader_busy, loader_done, loader_fail;
 wire [9:0] prg_mask, chr_mask;
@@ -715,16 +745,16 @@ always @(posedge clk) begin
 end
 
 reg led_blink;
+int blink_cnt = 0;
 always @(posedge clk) begin : blink_block
-	int cnt = 0;
-	cnt <= cnt + 1;
-	if(cnt == 10000000) begin
-		cnt <= 0;
+	blink_cnt <= blink_cnt + 1;
+	if(blink_cnt == 10000000) begin
+		blink_cnt <= 0;
 		led_blink <= ~led_blink;
 	end;
 end
 
-wire reset_nes =
+assign reset_nes =
 	~init_reset_n  ||
 	buttons[1]     ||
 	arm_reset      ||
@@ -743,8 +773,6 @@ wire [7:0] bram_din;
 wire [7:0] bram_dout;
 wire bram_write;
 wire bram_en;
-wire trigger;
-wire light;
 
 wire [1:0] diskside;
 reg       diskside_info;
@@ -779,6 +807,33 @@ end
 wire nes_hblank, nes_hsync, nes_vsync, nes_vblank;
 wire signed [23:0] composite_a, composite_b;
 
+wire [24:0] cpu_addr;
+wire [21:0] ppu_addr;
+wire cpu_read, cpu_write, ppu_read, ppu_write;
+wire [7:0] cpu_dout, cpu_din, ppu_dout, ppu_din;
+wire [2:0] emphasis;
+wire save_written, mapper_has_flashsaves;
+reg [128:0] gg_code;
+wire gg_avail;
+reg [1:0] max_diskside = 2'd3;
+reg fds_busy;
+wire [63:0] ss_dout, ss_din;
+wire [27:2] ss_addr;
+wire [7:0] ss_be;
+wire ss_rnw, ss_req, ss_ack;
+wire [24:0] Savestate_SDRAMAddr;
+wire Savestate_SDRAMRdEn;
+wire Savestate_SDRAMWrEn;
+wire [7:0] Savestate_SDRAMWriteData;
+wire [7:0] Savestate_SDRAMReadData;
+wire [63:0] SaveStateBus_Din;
+wire [9:0] SaveStateBus_Adr;
+wire SaveStateBus_wren;
+wire SaveStateBus_rst;
+wire [63:0] SaveStateBus_Dout;
+wire savestate_load;
+wire ss_save, ss_load, ss_info_req;
+wire mapper_has_savestate;
 NES nes (
 	.clk             (clk),
 	.reset_nes       (reset_nes),
@@ -882,12 +937,7 @@ NES nes (
 	.SAVE_out_done           (ss_ack)            // should be one cycle high when write is done or read value is valid
 );
 
-wire [24:0] cpu_addr;
-wire [21:0] ppu_addr;
-wire        cpu_read, cpu_write, ppu_read, ppu_write;
-wire  [7:0] cpu_dout, cpu_din, ppu_dout, ppu_din;
 
-wire [2:0] emphasis;
 
 wire [7:0] bios_data;
 wire bios_download = downloading & type_bios;
@@ -954,13 +1004,31 @@ wire        ch2_rd   = sleep_savestate ? Savestate_SDRAMRdEn      : save_rd;
 
 assign Savestate_SDRAMReadData = save_dout;
 
+wire [7:0] save_dout;
+wire save_busy;
+wire [15:0] sdram_ss_in;
+wire [15:0] sdram_ss_out;
+`ifdef MISTER_DE25
+// the PLL's locked output is asynchronous to clk85: two flops before the SDRAM controller's init
+reg [1:0] sdram_init_sr = 2'b11;
+always @(posedge clk85) sdram_init_sr <= {sdram_init_sr[0], !clock_locked};
+wire sdram_init = sdram_init_sr[1];
+`endif
+
 sdram sdram
 (
 	.*,
 
 	// system interface
 	.clk        ( clk85           ),
+`ifdef MISTER_DE25
+	.clk_ph     ( clk85_sdram     ),
+`endif
+`ifdef MISTER_DE25
+	.init       ( sdram_init      ),
+`else
 	.init       ( !clock_locked   ),
+`endif
 
 	// cpu/chipset interface
 	.ch0_addr   (  (downloading | loader_busy) ? loader_addr_mem       : {3'b0, ppu_addr}  ),
@@ -991,7 +1059,6 @@ sdram sdram
 	.ss_out     (sdram_ss_out)
 );
 
-wire [7:0] save_dout;
 assign sd_buff_din = bram_en ? eeprom_dout : save_dout;
 
 wire [7:0] eeprom_dout;
@@ -1003,16 +1070,20 @@ dpram #(" ", 11) eeprom
 	.wren_a(bram_write),
 	.q_a(bram_din),
 
+`ifdef MISTER_DE25
+	// one clock for both ports (Agilex 5 has no two-clock true dual-port RAM): clk is clk85/4 of the same PLL, so
+	// every clk edge is a clk85 edge, and clk's one-cycle write strobes hold for four clk85 cycles
+	.clock_b(clk85),
+`else
 	.clock_b(clk),
+`endif
 	.address_b({sd_lba[1:0],sd_buff_addr}),
 	.data_b(sd_buff_dout),
 	.wren_b(sd_buff_wr & sd_ack),
 	.q_b(eeprom_dout)
 );
 
-wire save_busy;
 reg save_rd, save_wr;
-reg save_wait;
 reg [18:0] save_addr;
 
 always @(posedge clk) begin
@@ -1039,7 +1110,6 @@ always @(posedge clk) begin
 end
 
 reg bk_pending;
-wire save_written, mapper_has_flashsaves;
 always @(posedge clk) begin
 	if ((mapper_flags[25] || vs_system || fds || mapper_has_flashsaves) && ~OSD_STATUS && save_written)
 		bk_pending <= 1'b1;
@@ -1088,7 +1158,6 @@ wire [2:0] scale = status[3:1];
 wire [2:0] sl = scale ? scale - 1'd1 : 3'd0;
 assign VGA_SL = sl[1:0];
 
-wire [1:0] reticle;
 wire hold_reset;
 wire ce_pix;
 wire HSync,VSync,HBlank,VBlank;
@@ -1202,8 +1271,6 @@ video_mixer #(.LINE_LENGTH(260), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 
 ////////////////////////////  CODES  ///////////////////////////////////
 
-reg [128:0] gg_code;
-wire gg_avail;
 
 // Code layout:
 // {clock bit, code flags,     32'b address, 32'b compare, 32'b replace}
@@ -1243,7 +1310,6 @@ end
 
 reg bk_ena = 0;
 reg old_downloading = 0;
-reg [1:0] max_diskside = 2'd3;
 always @(posedge clk) begin
 	old_downloading <= downloading;
 	if(~old_downloading & downloading) bk_ena <= 0;
@@ -1259,7 +1325,6 @@ reg  bk_loading = 0;
 reg  bk_loading_req = 0;
 reg  bk_request = 0;
 wire bk_busy = (bk_state == S_COPY);
-reg  fds_busy;
 
 wire [10:0] save_sz = vs_system ? 11'd3 :
                       fds ? rom_sz[17:9] :
@@ -1270,14 +1335,15 @@ wire [10:0] save_sz = vs_system ? 11'd3 :
 typedef enum bit [1:0] { S_IDLE, S_COPY } mystate;
 mystate bk_state = S_IDLE;
 
+reg save_old_load = 0, save_old_save = 0;
+reg save_old_downloading = 0;
 always @(posedge clk) begin : save_block
-	reg old_load = 0, old_save = 0, old_ack;
-	reg old_downloading = 0;
+	reg old_ack;
 
-	old_downloading <= downloading;
+	save_old_downloading <= downloading;
 
-	old_load <= bk_load & bk_ena;
-	old_save <= bk_save & bk_ena;
+	save_old_load <= bk_load & bk_ena;
+	save_old_save <= bk_save & bk_ena;
 	old_ack  <= sd_ack;
 	fds_busy <= (bk_state != S_IDLE) || bk_request;
 
@@ -1287,11 +1353,11 @@ always @(posedge clk) begin : save_block
 		bk_state <= S_IDLE;
 		bk_request <= 0;
 	end else if(bk_state == S_IDLE) begin
-		if((~old_load & bk_load) | (~old_save & bk_save)) begin
+		if((~save_old_load & bk_load) | (~save_old_save & bk_save)) begin
 			bk_loading <= bk_load;
 			bk_request <= 1;
 		end
-		if(old_downloading & ~downloading & |img_size & bk_ena) begin
+		if(save_old_downloading & ~downloading & |img_size & bk_ena) begin
 			bk_loading <= 1;
 			bk_request <= 1;
 		end
@@ -1318,26 +1384,10 @@ end
 
 ///////////////////////////// savestates /////////////////////////////////
 
-wire [63:0] ss_dout, ss_din;
-wire [27:2] ss_addr;
-wire  [7:0] ss_be;
-wire        ss_rnw, ss_req, ss_ack;
 
-wire [24:0] Savestate_SDRAMAddr;
-wire        Savestate_SDRAMRdEn;
-wire        Savestate_SDRAMWrEn;
-wire [7:0]  Savestate_SDRAMWriteData;
-wire [7:0]  Savestate_SDRAMReadData;
 
-wire [63:0] SaveStateBus_Din;
-wire [9:0]  SaveStateBus_Adr;
-wire        SaveStateBus_wren;
-wire        SaveStateBus_rst;
-wire [63:0] SaveStateBus_Dout;
-wire        savestate_load;
 
-wire [15:0] sdram_ss_in = SS_Ext[15:0];
-wire [15:0] sdram_ss_out;
+assign sdram_ss_in = SS_Ext[15:0];
 
 wire [63:0] SS_Ext;
 wire [63:0] SS_Ext_BACK;
@@ -1361,11 +1411,7 @@ ddram ddram
 );
 
 // saving with keyboard/OSD/gamepad
-wire [1:0] ss_slot;
 wire [7:0] ss_info;
-wire ss_save, ss_load, ss_info_req;
-wire mapper_has_savestate;
-wire statusUpdate;
 
 //Ignore F1-F4 when famicom keyboard is enabled
 wire skip_ps2 = (ps2_key[7:0] == 'h04) || (ps2_key[7:0] == 'h05) || (ps2_key[7:0] == 'h06) || (ps2_key[7:0] == 'h0C);
