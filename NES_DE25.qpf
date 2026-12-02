@@ -2,4 +2,5 @@
 # The DE25-Nano (Agilex 5) revision of the NES core, for Quartus Prime Pro 26.3 (de25/README.md).
 # The DE10-Nano revision is NES.qpf; the two never share a build directory's output.
 QUARTUS_VERSION = "26.3"
+PROJECT_REVISION = "NES_DE25_OCRAM"
 PROJECT_REVISION = "NES_DE25"
