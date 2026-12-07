@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # --------------------------------------------------------------------------
 #
-# MiSTer project, the DE25-Nano (Agilex 5) revision: Quartus Prime Pro 26.3 only (de25/README.md).
+# MiSTer project, the DE25-Nano (Agilex 5) revision, with the LW tiers and the OCRAM mailbox tiers (below).
+# Quartus Prime Pro 26.3 only (de25/README.md). Build: de25/tools/build.sh NES_DE25.
 #
 # Do not add files to the project in the Quartus IDE: the core's files go in de25/files_de25.qip, the
 # framework's are in de25/de25.qip. Build with de25/tools/build.sh, after de25/tools/fetch-baseline.sh.
@@ -39,10 +40,23 @@ set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 # Video, audio and DDR (ascal, the scan-out block, de25_hdmi_out, audio_out, ddr_axi4, the PLLs) with SHELL_CAPS bits
-# 1-3; without it the build is compile 1's shape (no picture, no DDR master).
+# 1-4; without it the build is compile 1's shape (no picture, no DDR master).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
-# Not on this board in this revision: MISTER_OCRAM* (the build stops, naming de25_builds_no_OCRAM_tier),
-# MISTER_DUAL_SDRAM. The framework's other LW macros (Template.qsf) apply as they do there.
+# The OCRAM mailbox (docs/OCRAM_MAILBOX.md, docs/DE25.md "The OCRAM mailbox"): the HPS's fpga2hps port to on-chip RAM,
+# a master on clk_ddr. MISTER_OCRAM is the floor (the master, its poller and hello, the core-to-host ring, one GPI bit)
+# and needs MISTER_DE25_VIDEO. The tiers below each need the floor and ride on it; LW pads and LW events stay as they are.
+set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM=1"
+# the classic OSD's rows from the OSD ring into the osd's buffer, instead of SPI row writes. NES has no MISTER_LW_OSD.
+set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_OSD=1"
+# file downloads (the ROM) as link frames on ring 1, played into hps_io's download block (PROVISIONAL). Needs no
+# MISTER_LW_LANE (NES sets none). The player strobes one link word every GAP cycles and the core must raise ioctl_wait
+# within GAP-3 cycles of ioctl_wr: NES raises it one clk cycle after (GameLoader's mem_write is combinational on ioctl_wr,
+# ioctl_wait is registered from it, same clock as hps_io), so GAP 5 leaves one cycle of margin (the default 4 has none).
+set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_FIO=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_FIO_GAP=5"
+# Not on this board: MISTER_DUAL_SDRAM. Not set here: MISTER_OCRAM_EVT (it excludes MISTER_LW_EVT, which NES keeps),
+# MISTER_OCRAM_SECTOR_SLOT and the mount slots (NES has no disc or mounted image), MISTER_OCRAM_DIAG (test cores only).
+# The framework's other LW macros (Template.qsf) apply as they do there.
 
 # The shell's clocks first, before any IP's SDC: each IOPLL's SDC derives its clocks from a clock already on V16's
 # pad, and creates one of its own there only if there is none (de25/de25.sdc). de25.qip lists the other two SDC files.
