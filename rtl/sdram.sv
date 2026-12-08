@@ -116,8 +116,15 @@ reg        dq_oe = 0;
 assign SDRAM_DQ = dq_oe ? dq_out : 16'bZ;
 `endif
 
+`ifdef MISTER_DE25
+// requests come from clk with 2 clk85 cycles to settle (NES.sdc); acting one clk85 early could latch an unsettled address
+reg  [5:0] req_q = 0;
+always @(posedge clk) req_q <= {ch2_rd, ch1_rd, ch0_rd, ch2_wr, ch1_wr, ch0_wr};
+assign {rd, wr} = req_q;
+`else
 assign rd = {ch2_rd, ch1_rd, ch0_rd};
 assign wr = {ch2_wr, ch1_wr, ch0_wr};
+`endif
 
 // access manager
 reg [24:1] last_a[3] = '{'1,'1,'1};
