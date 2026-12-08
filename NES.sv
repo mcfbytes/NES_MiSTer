@@ -1005,6 +1005,7 @@ sdram sdram
 	.clk        ( clk85           ),
 `ifdef MISTER_DE25
 	.clk_ph     ( clk85_sdram     ),
+	.ch2_ok     ( corepaused | ^nes_ce ), // nes_ce 1-2: PPU/CPU slots start at nes_ce 3->0 and 0->1
 `endif
 `ifdef MISTER_DE25
 	.init       ( sdram_init      ),

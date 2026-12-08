@@ -44,6 +44,8 @@ module sdram
 	input             clk,			// sdram is accessed at up to 128MHz
 `ifdef MISTER_DE25
 	input             clk_ph,		// clk at the phase SDRAM_CLK needs (the core's pll, de25/core_mhz)
+	input             ch2_ok,		// clk domain, 0 around a PPU slot: ch2 must not start there (RASCAS_DELAY=2
+	                         		// would push the PPU read past its latch edge)
 `endif
 
 	input      [24:0] ch0_addr,
@@ -155,7 +157,11 @@ always @(posedge clk) begin
 			ch1_busy <= 1;
 			state <= STATE_START;
 		end
+`ifdef MISTER_DE25
+		else if(((~old_rd[2] & rd[2]) | (~old_wr[2] & wr[2])) && ch2_ok) begin
+`else
 		else if((~old_rd[2] & rd[2]) | (~old_wr[2] & wr[2])) begin
+`endif
 			old_rd[2] <= rd[2];
 			old_wr[2] <= wr[2];
 			we <= wr[2];
