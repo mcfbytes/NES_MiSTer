@@ -20,8 +20,9 @@
 
 // CONTRACT. The module NES.sv instantiates as `pll` under MISTER_DE25, with its ports. It wraps de25_pll_core, an
 // IOPLL made by de25/ip/make-ip.sh for de25/core_mhz: outclk_0 clk85 (85.909091 MHz), outclk_1 CLK_VIDEO (clk85/2),
-// outclk_2 clk (clk85/4) and outclk_3 clk85 at +90 degrees (2910 ps), the SDRAM clock. The NTSC clock only: the
-// IOPLL is Integer-N with no reconfiguration, so there is no pll_cfg and PAL runs on the NTSC clock.
+// outclk_2 clk (clk85/4) and outclk_3 clk85 at +208 degrees (6747 ps, set with tRCD 2 in rtl/sdram.sv), the SDRAM
+// clock. The NTSC clock only: the IOPLL is Integer-N with no reconfiguration, so there is no pll_cfg and PAL runs on
+// the NTSC clock.
 // Its reset: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that fab_clk_en opens on the first
 // FABRIC_CTRL.RELEASE), so it has no edge before the release. `por` starts at its configuration value (all ones)
 // and counts down on refclk, so the IOPLL is held in reset from configuration until 15 reference cycles after the
