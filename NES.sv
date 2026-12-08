@@ -360,7 +360,7 @@ wire clk85;
 
 `ifdef MISTER_DE25
 // The DE25-Nano's IOPLL is fixed Integer-N at the NTSC clocks (de25/core_mhz): clk85 = 85.909091 MHz, CLK_VIDEO
-// = clk85/2, clk = clk85/4, and clk85 again at +90 degrees for SDRAM_CLK. PAL runs on the NTSC clock (0.9% fast).
+// = clk85/2, clk = clk85/4, and clk85 again at +208 degrees for SDRAM_CLK. PAL runs on the NTSC clock (0.9% fast).
 wire clk85_sdram;
 pll pll
 (

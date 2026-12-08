@@ -77,7 +77,12 @@ assign SDRAM_nCS = 0;
 assign SDRAM_CKE = 1;
 assign {SDRAM_DQMH,SDRAM_DQML} = SDRAM_A[12:11];
 
+`ifdef MISTER_DE25
+// the DE25's 1.8 V SDRAM fails ACTIVE-to-READ in 1 clock (11.6 ns, tRCD ~18 ns) at every SDRAM_CLK phase
+localparam RASCAS_DELAY   = 3'd2;
+`else
 localparam RASCAS_DELAY   = 3'd1; // tRCD=20ns -> 2 cycles@85MHz
+`endif
 localparam BURST_LENGTH   = 3'd0; // 0=1, 1=2, 2=4, 3=8, 7=full page
 localparam ACCESS_TYPE    = 1'd0; // 0=sequential, 1=interleaved
 localparam CAS_LATENCY    = 3'd2; // 2/3 allowed
