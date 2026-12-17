@@ -23,7 +23,7 @@
 // outclk_2 clk (clk85/4) and outclk_3 clk85 at +208 degrees (6747 ps, set with tRCD 2 in rtl/sdram.sv), the SDRAM
 // clock. The NTSC clock only: the IOPLL is Integer-N with no reconfiguration, so there is no pll_cfg and PAL runs on
 // the NTSC clock.
-// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (V16 through the gate that fab_clk_en opens on the first
+// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (BF23 through the gate that fab_clk_en opens on the first
 // FABRIC_CTRL.RELEASE), so it has no edge before the release. `por` starts at its configuration value (all ones)
 // and counts down on refclk, so the IOPLL is held in reset from configuration until 15 reference cycles after the
 // release, and locks to a running reference. NES.sv ties `rst` to 0 and emu has no stage-2 reset port, so a warm

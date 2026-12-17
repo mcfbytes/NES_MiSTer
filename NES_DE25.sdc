@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The NES core's own constraints on the DE25-Nano (NES.sdc's, with this board's clock names): read after the shell's.
-# The core's PLL is de25_pll_core: outclk0 clk85, outclk1 CLK_VIDEO, outclk2 clk (clk85/4), outclk3 clk85 at +90
+# The core's PLL is de25_pll_core: outclk0 clk85, outclk1 CLK_VIDEO, outclk2 clk (clk85/4), outclk3 clk85 at +208
 # degrees (SDRAM_CLK only). The SDRAM controller runs on clk85 and the console reads its outputs on clk, so the
 # crossing takes two clk85 cycles (NES.sdc's multicycle 2 setup / 1 hold).
 set nes_clk [get_clocks -nowarn {*|emu|pll|pll_core|de25_pll_core_outclk2}]
