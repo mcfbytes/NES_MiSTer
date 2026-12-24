@@ -25,7 +25,8 @@
 //     presence bit by hps_io and the primary's request, LBA and mux presence bit by the Template's block reader
 //     (its lw_blk_mux) when SECTOR is built, and nothing else (the Template has no save-slot mux);
 //   - presence: PAD, EVT and SECTOR are listed exactly when built (the Template passes the wide bus to hps_io and
-//     to its block reader's mux), OSDBUF and LANE when built, and COUNT agrees;
+//     to its block reader's mux), OSDBUF and LANE when built, and COUNT agrees; with WORDS (the bench drives a
+//     role table at emu's ports, as a core would) its count word and a read role's mirror through the bridge atom;
 //   - GPI: the ID view reads the core magic (bits 25, 24 and 22 clear); in the I/O view bit 25 is the firewall's
 //     present output, 1, bit 24 its idle register and bit 22 the window's enable register, in every clk_100m cycle
 //     of the run, each moving when its source is forced; without MISTER_LW bits 27:21 are clear;
@@ -91,6 +92,12 @@ sys_top dut
 `endif
 );
 
+`ifdef MISTER_OCRAM
+localparam [6:0] GPI_OCRAM = 7'b0100000;   // gp_in[26], the OCRAM floor's present bit
+`else
+localparam [6:0] GPI_OCRAM = 7'b0000000;
+`endif
+
 `ifdef MISTER_LW
 localparam BUSW = 384;
 `else
@@ -143,6 +150,11 @@ endtask
 
 task sys_cycles(input integer n); repeat (n) @(posedge clk_sys); #1; endtask
 
+`ifdef MISTER_LW_SECTOR_SLOT
+`define LW_TB_ANY_SECTOR
+`elsif MISTER_OCRAM_SECTOR_SLOT
+`define LW_TB_ANY_SECTOR
+`endif
 `ifdef MISTER_LW
 // HPS_BUS[383:46]: a net with no source reads 0, as synthesis ties it; a bit any piece drives overrides the pull.
 assign (weak0, weak1) dut.lw_bus = 338'd0;
@@ -151,7 +163,7 @@ assign (weak0, weak1) dut.lw_bus = 338'd0;
 // them. With SECTOR the Template's block reader drives the requests.
 assign (weak0, weak1) dut.emu.hps_io.info_req = 1'b0;
 assign (weak0, weak1) dut.emu.hps_io.ioctl_upload_req = 1'b0;
-`ifndef MISTER_LW_SECTOR_SLOT
+`ifndef LW_TB_ANY_SECTOR
 assign (weak0, weak1) dut.emu.hps_io.sd_rd = 1'b0;
 assign (weak0, weak1) dut.emu.hps_io.sd_wr = 1'b0;
 `endif
@@ -167,10 +179,33 @@ localparam TB_EVT = 1;
 `else
 localparam TB_EVT = 0;
 `endif
+// the OCRAM events tier: hps_io's offer on [374:333] and [376], sys_top's take on [382]
+`ifdef MISTER_OCRAM_EVT
+localparam TB_OEVT = 1;
+`else
+localparam TB_OEVT = 0;
+`endif
 `ifdef MISTER_LW_SECTOR_SLOT
 localparam TB_SEC = 1, TB_SLOT = `MISTER_LW_SECTOR_SLOT;
 `else
 localparam TB_SEC = 0;
+`endif
+// The OCRAM mailbox's SECTOR feeder drives the same bus bits through the window, which lists no SECTOR entry.
+`ifdef MISTER_OCRAM_SECTOR_SLOT
+localparam TB_XSEC = 1;
+`else
+localparam TB_XSEC = 0;
+`endif
+`ifdef MISTER_LW_WORDS
+localparam TB_WRD = 1;
+// the Template lists no role: the bench drives emu's role table and read words, read roles only
+genvar tw;
+for (tw = 0; tw < `MISTER_LW_WORDS; tw = tw + 1) begin : tbw
+	assign dut.emu.LW_WORDS_ROLE[32 * tw +: 32] = 32'h007F_0100 + tw;
+	assign dut.emu.LW_WORDS_RD[32 * tw +: 32] = 32'hC0DE_0000 + tw;
+end
+`else
+localparam TB_WRD = 0;
 `endif
 `ifdef MISTER_LW_OSD
 localparam TB_OSD = 1;
@@ -186,7 +221,8 @@ localparam TB_LANE = 0;
 // The bits of HPS_BUS[383:46] some piece drives in this configuration (bit i - 46 of the mask is bus bit i): every
 // to-core bit [131:46]; with PAD hps_io's presence bit [375]; with EVT the event pulses [239:237], the status
 // hold [371:240], the event levels [374:372] and [376]; with SECTOR hps_io's commit mark [380] and [381], and the
-// Template's block reader: its mux's {lba, req, ack, reset} [166:132] and presence bit [377].
+// Template's block reader: its mux's {lba, req, ack, reset} [166:132] and presence bit [377]; the same with the
+// OCRAM SECTOR tier.
 function [383:46] bus_driven;
 	reg [383:0] m;
 	begin
@@ -194,7 +230,8 @@ function [383:46] bus_driven;
 		m[131:46] = '1;
 		if (TB_PAD) m[375] = 1'b1;
 		if (TB_EVT) begin m[374:237] = '1; m[376] = 1'b1; end
-		if (TB_SEC) begin m[381:380] = 2'b11; m[166:132] = '1; m[377] = 1'b1; end
+		if (TB_OEVT) begin m[374:333] = '1; m[376] = 1'b1; m[382] = 1'b1; end
+		if (TB_SEC || TB_XSEC) begin m[381:380] = 2'b11; m[166:132] = '1; m[377] = 1'b1; end
 		bus_driven = m[383:46];
 	end
 endfunction
@@ -345,7 +382,7 @@ initial begin
 	check("ID view gp_in[25:24] and gp_in[22]", {dut.h2f_gp.gp_in[25:24], dut.h2f_gp.gp_in[22]}, 3'b000);
 	gp_out = 32'h8000_0000; #20;
 `ifdef MISTER_LW
-	check("I/O view gp_in[27:21], the firewall idle", dut.h2f_gp.gp_in[27:21], 7'b0011000);
+	check("I/O view gp_in[27:21], the firewall idle", dut.h2f_gp.gp_in[27:21], 7'b0011000 | GPI_OCRAM);
 	@(negedge clk_100m);
 	force dut.hps_lw_bridge.adapter.idle_q = 1'b0; #1;
 	check("the firewall's idle register forced 0: gp_in[25:24]", dut.h2f_gp.gp_in[25:24], 2'b10);
@@ -359,7 +396,12 @@ initial begin
 	@(negedge clk_100m);
 	gpi_on = 1;
 `else
+`ifdef MISTER_OCRAM
+	check("I/O view gp_in[27:21], the OCRAM present bit", dut.h2f_gp.gp_in[27:21], 7'b0100000);
+	check("GPI[26] is the OCRAM master's present", dut.h2f_gp.gp_in[26], dut.ocram_master.present);
+`else
 	check("I/O view gp_in[27:21]", dut.h2f_gp.gp_in[27:21], 7'b0000000);
+`endif
 `endif
 
 	$display("-- HPS_BUS width at emu and at hps_io");
@@ -420,8 +462,19 @@ initial begin
 	end
 	release dut.lw_sys_window.lines;
 `else
+`ifdef MISTER_OCRAM
+	$display("-- f2h_irq: the OCRAM EVT line, and with the download tier its mark line");
+	check("f2h_irq[11] is the master's line", dut.interrupts.irq[11], dut.ocram_master.line);
+`ifdef MISTER_OCRAM_FIO
+	check("f2h_irq[12] is the master's mark line", dut.interrupts.irq[12], dut.ocram_master.mark_line);
+`else
+	check("f2h_irq[12] without the download tier", dut.interrupts.irq[12], 1'b0);
+`endif
+	check("f2h_irq[63:13] and f2h_irq[10:2]", {dut.interrupts.irq[63:13], dut.interrupts.irq[10:2]}, 60'd0);
+`else
 	$display("-- f2h_irq: no LW line");
 	check("f2h_irq[63:2]", {dut.interrupts.irq & IRQ_LW}, 64'd0);
+`endif
 `endif
 
 `ifdef MISTER_LW_OSD
@@ -439,6 +492,31 @@ initial begin
 `endif
 	end
 	release dut.lw_sys_window.osd_we; release dut.lw_sys_window.osd_addr; release dut.lw_sys_window.osd_byte;
+`endif
+
+`ifdef MISTER_OCRAM_OSD
+	$display("-- osd: the OCRAM writer's bytes reach each osd, and the mux takes the LW writer when it is quiet");
+	force dut.ocram_rx.we = 1'b1;
+	force dut.ocram_rx.addr = 13'h0A5A;
+	force dut.ocram_rx.dbyte = 8'hC3;
+	#1;
+	check("vga_osd {lw_we, lw_addr, lw_byte} from the OCRAM writer",
+	      {dut.vga_osd.lw_we, dut.vga_osd.lw_addr, dut.vga_osd.lw_byte}, {1'b1, 13'h0A5A, 8'hC3});
+`ifndef MISTER_DEBUG_NOHDMI
+	check("hdmi_osd {lw_we, lw_addr, lw_byte} from the OCRAM writer",
+	      {dut.hdmi_osd.lw_we, dut.hdmi_osd.lw_addr, dut.hdmi_osd.lw_byte}, {1'b1, 13'h0A5A, 8'hC3});
+`endif
+	force dut.ocram_rx.we = 1'b0; #1;
+`ifdef LW_OSD_PORTS
+	force dut.lw_sys_window.osd_we = 1'b1;
+	force dut.lw_sys_window.osd_addr = 13'h15A5;
+	force dut.lw_sys_window.osd_byte = 8'h3C;
+	#1;
+	check("the mux takes the LW writer while the OCRAM writer is quiet",
+	      {dut.vga_osd.lw_we, dut.vga_osd.lw_addr, dut.vga_osd.lw_byte}, {1'b1, 13'h15A5, 8'h3C});
+	release dut.lw_sys_window.osd_we; release dut.lw_sys_window.osd_addr; release dut.lw_sys_window.osd_byte;
+`endif
+	release dut.ocram_rx.we; release dut.ocram_rx.addr; release dut.ocram_rx.dbyte;
 `endif
 
 	$display("-- the link: selects, data and acknowledge as the stock decode makes them");
@@ -495,9 +573,14 @@ initial begin
 	check("SECTOR listed: built, the block reader's mux and hps_io's commit mark present", dut.lw_sys_window.has_sec,
 	      TB_SEC);
 	check("SECTOR's wired slots: the primary alone", dut.lw_sys_window.wired, TB_SEC ? 3'b001 : 3'b000);
-	check("hps_io's commit mark present exactly when SECTOR is built", dut.lw_sys_window.pres_cmt, TB_SEC);
+	check("hps_io's commit mark present exactly when a SECTOR feeder is built", dut.lw_sys_window.pres_cmt,
+	      TB_SEC | TB_XSEC);
 	lw_read(21'h4000C, d);
-	check("COUNT: PAD, SECTOR, OSDBUF, EVT and LANE as built", d, TB_PAD + TB_SEC + TB_EVT + TB_OSD + TB_LANE);
+	check("COUNT: PAD, SECTOR, OSDBUF, EVT, LANE and WORDS as built", d,
+	      TB_PAD + TB_SEC + TB_EVT + TB_OSD + TB_LANE + TB_WRD);
+	lw_read(21'h41000, d); check("the WORDS block's count", d, TB_WRD ? `ifdef MISTER_LW_WORDS `MISTER_LW_WORDS `else 0 `endif
+	                                                                 : 32'hDEADBEEF);
+	lw_read(21'h41084, d); check("the WORDS block's role 1, its mirror", d, TB_WRD ? 32'hC0DE_0001 : 32'hDEADBEEF);
 	lw_read(21'h80000, d); check("the PAD block's first word", d, TB_PAD ? 32'd0 : 32'hDEADBEEF);
 	lw_read(21'h4301C, d); check("the EVT block's ID word", d, TB_EVT ? 32'h32545645 : 32'hDEADBEEF);
 	lw_read(21'h48014, d); check("the SECTOR block's ID word", d, TB_SEC ? 32'h33434553 : 32'hDEADBEEF);
@@ -511,9 +594,9 @@ initial begin
 	gpi_on = 0;
 	@(negedge clk_100m);
 	force dut.lw_sys_window.held = 1'b0; #1;
-	check("the window's held output forced 0: gp_in[27:21]", dut.h2f_gp.gp_in[27:21], 7'b0011000);
+	check("the window's held output forced 0: gp_in[27:21]", dut.h2f_gp.gp_in[27:21], 7'b0011000 | GPI_OCRAM);
 	release dut.lw_sys_window.held; #1;
-	check("released: gp_in[27:21]", dut.h2f_gp.gp_in[27:21], 7'b0011010);
+	check("released: gp_in[27:21]", dut.h2f_gp.gp_in[27:21], 7'b0011010 | GPI_OCRAM);
 	check("no GPO[31] low seen yet: lw_idv", dut.lw_idv, 1'b0);
 	gp_out[31] = 1'b0;
 	repeat (8) @(negedge clk_100m);
@@ -656,3 +739,5 @@ initial begin #2000000 $display("FAILED: timeout"); $finish; end
 endmodule
 
 `default_nettype wire
+
+`undef LW_TB_ANY_SECTOR
