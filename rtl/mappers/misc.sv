@@ -1,7 +1,9 @@
 // These are misc small one-off mappers. Some may end up being merged with Generic mappers.
 // altera message_off 10027
 // #15 -  100-in-1 Contra Function 16
+`ifdef MISTER_DE25
 import regs_savestates::*;
+`endif
 module Mapper15(
 	input        clk,         // System clock
 	input        ce,          // M2 ~cpu_clk
@@ -1782,7 +1784,11 @@ wire [1:0] reg_b = flags[7:0] == 162 ? 2'd2 : 2'd1;
 reg [7:0] state[4];
 
 // register 0x5000 to 0x5FFF
+`ifdef MISTER_DE25
 logic [7:0] prg_bank;
+`else
+wire [7:0] prg_bank;
+`endif
 
 always_comb begin
 	case ({state[3][2], 1'b0, state[3][0]})
@@ -2589,6 +2595,8 @@ endmodule
 // #31 -  NSF Player
 module NSF(
 	input        clk,         // System clock
+	input        pal_master,  // clk is the 26.6 MHz PAL/Dendy master
+	input        paused,      // master clock stopped
 	input        ce,          // M2 ~cpu_clk
 	input        enable,      // Mapper enabled
 	input [31:0] flags,       // Cart flags
@@ -2629,7 +2637,11 @@ assign audio_b      = enable ? {audio_in[15:0]} : 16'hZ;
 assign exp_audioe   = enable ? (nsf_reg[3][5:0]==6'd0) ? ({2'b00,midi_reg[5'd7][3],3'b000}) : nsf_reg[3][5:0] : 6'h00;
 
 wire [21:0] prg_aout, chr_aout;
+`ifdef MISTER_DE25
 logic [7:0] prg_dout;
+`else
+wire [7:0] prg_dout;
+`endif
 wire prg_allow;
 wire chr_allow;
 wire vram_a10;
@@ -2644,7 +2656,7 @@ wire [3:0] submapper = flags[24:21];
 wire IsNSF = submapper == 4'hF;
 reg [7:0] nsf_reg [15:0];
 reg [15:0] counter;
-reg [5:0] clk1MHz;
+reg [7:0] clk1MHz;
 
 // Resuse MMC5 multiplier instead?
 reg [7:0] multiplier_1;
@@ -2689,12 +2701,14 @@ reg [4:0] vrc7_add;
 */
 integer i;
 always @(posedge clk) begin
-	// 21.477272MHz/1MHz
-	// Using 21.5; Replace with actual pll?
+	// 1 MHz: 2 ticks per 43 clocks at 21.477 MHz, 5 per 133 at 26.602 MHz.
 	clk1MHz <= clk1MHz + 1'b1;
-	if (clk1MHz == 6'd42)
-		clk1MHz <= 6'd0;
-	if (clk1MHz == 6'd21 || clk1MHz == 6'd42) begin
+	if (clk1MHz >= (pal_master ? 8'd132 : 8'd42))
+		clk1MHz <= 8'd0;
+	if (paused)
+		clk1MHz <= clk1MHz;
+	else if (pal_master ? (clk1MHz == 8'd26 || clk1MHz == 8'd53 || clk1MHz == 8'd79 || clk1MHz == 8'd106 || clk1MHz == 8'd132)
+	               : (clk1MHz == 8'd21 || clk1MHz == 8'd42)) begin
 		counter <= counter - 1'b1;
 		if (counter == 16'h0000)
 		begin
@@ -2767,7 +2781,11 @@ always @(posedge clk) begin
 	end
 end
 
+`ifdef MISTER_DE25
 logic [9:0] prg_bank;
+`else
+wire [9:0] prg_bank;
+`endif
 always begin
 	casez({prg_ain[15:12], exp_audioe[2]})
 		5'b00???: prg_bank = 10'h0;//{10'b11_1110_0000};
@@ -2863,7 +2881,11 @@ wire [4:0] ms_freq = mmc5_reg[4'h8][0] ? 5'h1 : 5'h0;  // 'h4010/5010 = sample f
 wire [4:0] freq = nois ? n_freq : samp ? s_freq : ms_freq;
 wire use_freq = nois | samp | m5samp;
 
+`ifdef MISTER_DE25
 logic [4:0] voi_tab_idx;
+`else
+wire [4:0] voi_tab_idx;
+`endif
 always begin
 	casez({n163_max,exp_audioe,ppu_line}) //6,5
 		12'b???????_000??: voi_tab_idx = 5'd0;  //Info;
@@ -2941,7 +2963,11 @@ wire use78 = use_v6saw || use_vrc7;
 wire use1615 = use_n163;
 wire [11:0] period_use = use1615? period1615 : use78 ? period78 : period[find_idx];
 
+`ifdef MISTER_DE25
 logic [17:0] find_bits;
+`else
+wire [17:0] find_bits;
+`endif
 	logic [10:0] find_note_lut[80];  //not used; done in asm
 	assign find_note_lut = '{
 		11'h7f1,11'h77f,11'h713,11'h6ad,11'h64d,11'h5f3,11'h59d,11'h54c,
@@ -3247,7 +3273,11 @@ assign audio_b      = enable ? audio : 16'hZ;
 wire [21:0] prg_aout, chr_aout;
 reg [7:0] prg_dout;
 wire prg_allow, chr_allow;
+`ifdef MISTER_DE25
 logic vram_ce, vram_a10;
+`else
+wire vram_ce, vram_a10;
+`endif
 wire [15:0] audio = audio_in;
 wire [15:0] flags_out = {14'h0, prg_bus_write, 1'h0};
 wire prg_bus_write;

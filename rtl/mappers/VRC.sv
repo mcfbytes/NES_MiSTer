@@ -1,7 +1,9 @@
 // Konami VRC Mappers
 
 // VRC1 (75)
+`ifdef MISTER_DE25
 import regs_savestates::*;
+`endif
 module VRC1(
 	input        clk,         // System clock
 	input        ce,          // M2 ~cpu_clk
@@ -47,7 +49,11 @@ assign audio_b      = enable ? {1'b0, audio_in[15:1]} : 16'hZ;
 wire [21:0] prg_aout, chr_aout;
 wire prg_allow;
 wire chr_allow;
+`ifdef MISTER_DE25
 logic vram_a10;
+`else
+wire vram_a10;
+`endif
 wire vram_ce;
 reg [15:0] flags_out = {12'h0, 1'b1, 3'b0};
 
@@ -306,7 +312,11 @@ assign audio_b      = enable ? {1'b0, audio_in[15:1]} : 16'hZ;
 wire [21:0] prg_aout, chr_aout;
 wire prg_allow;
 wire chr_allow;
+`ifdef MISTER_DE25
 logic vram_a10;
+`else
+wire vram_a10;
+`endif
 wire vram_ce;
 wire irq;
 reg [15:0] flags_out = {12'h0, 1'b1, 3'b0};
@@ -1019,6 +1029,8 @@ endmodule
 
 module vrc7_mixed (
 	input         clk,
+	input         pal_master,  // clk is the 26.6 MHz PAL/Dendy master
+	input         paused,      // master clock stopped
 	input         ce,    // Negedge M2 (aka CPU ce)
 	input         enable,
 	input         wren,
@@ -1045,28 +1057,21 @@ always@(posedge clk) begin
 		ce_count <= 0;
 	else if (ce)
 		ce_count <= 0;
-	else
+	else if (~paused)
 		ce_count <= ce_count + 4'd1;
 end
 
 wire ack;
-wire ce_ym2143 = ce | (ce_count==4'd5);
+wire ce_ym2143 = ce | (~paused && ce_count==4'd5);
 wire signed [13:0] ym2143audio;
 wire wr_audio = wren && (addr_in[15:6]==10'b1001_0000_00) && (addr_in[4:0]==5'b1_0000); //0x9010 or 0x9030
-eseopll ym2143vrc7 (clk,~enable, ce_ym2143,wr_audio,ce_ym2143,ack,wr_audio,{15'b0,addr_in[5]},data_in,ym2143audio);
+eseopll ym2143vrc7 (clk,~enable, ce_ym2143,wr_audio,ce_ym2143,ack,wr_audio,{15'b0,addr_in[5]},data_in,ym2143audio,pal_master);
 
-// The strategy here:
-// VRC7 sound is very low, and the top bit is seldom (if ever) used. It's output as signed with
-// an actual used range of 6 * +/-512 = +/-3072.  What we do is convert to unsigned (+2048),
-// then clip to 4095. This clips the top 50% of the values, which are unlikely to be needed. This volume
-// is low compared to NES audio, so we mix accordingly, again clipping if needed. The result
-// is audio mixed more or less correctly and at a similar level to the audio from regular games.
-
-wire [13:0] audio_exp = ym2143audio + 14'h800;
-wire [13:0] audio_clip = audio_exp > 14'hFFF ? 14'hFFF : audio_exp;
-wire [15:0] audio_boost = {audio_clip[11:0], 4'b0000};
-wire [16:0] audio_mixed = audio_in[15:1] + audio_boost[15:1] + audio_boost[15:2] + audio_boost[15:4];
-assign audio_out = soff ? audio_in[15:1] : (audio_mixed[16] ? 16'hFFFF : audio_mixed[15:0]);
+// VRC7 output is signed, with a used range of about 6 * +/-512. It is low compared to NES
+// audio, so it is boosted 13x, added around the APU's silence point and clamped at the ends.
+wire signed [18:0] ym_wide = ym2143audio;
+wire signed [18:0] audio_mixed = $signed({4'b0000, audio_in[15:1]}) + (ym_wide <<< 3) + (ym_wide <<< 2) + ym_wide;
+assign audio_out = soff ? audio_in[15:1] : audio_mixed[18] ? 16'h0000 : |audio_mixed[17:16] ? 16'hFFFF : audio_mixed[15:0];
 
 endmodule
 
@@ -1089,9 +1094,11 @@ module vrc6_mixed (
 	output      [63:0]  SaveStateBus_Dout
 );
 
+`ifdef MISTER_DE25
 wire [3:0] vrc6sq1_out;
 wire [3:0] vrc6sq2_out;
 wire [4:0] vrc6saw_out;
+`endif
 vrc6sound snd_vrc6 (
 	.clk(clk),
 	.ce(ce),
@@ -1115,6 +1122,11 @@ vrc6sound snd_vrc6 (
 //sound
 //    wire [5:0] vrc6_out;
 //	assign exp6 = 0;
+`ifndef MISTER_DE25
+	wire [3:0] vrc6sq1_out;
+	wire [3:0] vrc6sq2_out;
+	wire [4:0] vrc6saw_out;
+`endif
 
 	// VRC6 sound is mixed before amplification, and them amplified linearly
 	wire [5:0] exp_audio = vrc6sq1_out + vrc6sq2_out + vrc6saw_out;
@@ -1328,7 +1340,11 @@ module VRC5(
 	input         Savestate_MAPRAMRdEn,    
 	input         Savestate_MAPRAMWrEn,    
 	input  [7:0]  Savestate_MAPRAMWriteData,
+`ifdef MISTER_DE25
 	output logic [7:0]  Savestate_MAPRAMReadData
+`else
+	output [7:0]  Savestate_MAPRAMReadData
+`endif
 );
 
 assign prg_aout_b   = enable ? prg_aout : 22'hZ;
@@ -1348,7 +1364,11 @@ wire [7:0] prg_dout;
 wire prg_allow;
 wire chr_allow;
 wire [7:0] chr_dout;
+`ifdef MISTER_DE25
 logic vram_a10;
+`else
+wire vram_a10;
+`endif
 wire vram_ce;
 wire irq;
 wire [15:0] flags_out = {12'h0, 1'b1, 1'b0, prg_bus_write, has_chr_dout};
@@ -1363,7 +1383,11 @@ reg ppu_bkg;
 reg [2:0] attributes;
 reg [6:0] JIS_col;
 reg [6:0] JIS_row;
+`ifdef MISTER_DE25
 logic [6:0] prg_tmp;
+`else
+wire [6:0] prg_tmp;
+`endif
 wire overdump = (flags[13:11] == 3'd5); // 256KB chr is an overdump; use alternate mapping
 
 // Block RAM, otherwise we need to time multiplex..

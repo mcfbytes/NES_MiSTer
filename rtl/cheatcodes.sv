@@ -15,8 +15,13 @@ module CODES(
 	input  [ADDR_WIDTH - 1:0] addr_in,
 	input  [DATA_WIDTH - 1:0] data_in,
 	input  [128:0] code,
+`ifdef MISTER_DE25
 	output logic genie_ovr,
 	output logic [DATA_WIDTH - 1:0] genie_data
+`else
+	output genie_ovr,
+	output [DATA_WIDTH - 1:0] genie_data
+`endif
 );
 
 parameter ADDR_WIDTH   = 16; // Not more than 32

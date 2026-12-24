@@ -17,9 +17,12 @@
 
 module cart_top (
 	input             clk,
-	input             ce,             // M2
-	input             cpu_ce,         // CPU Phi1 clock (several mappers use m2 inverted)
+	input             ce,             // Mapper strobe, two master clocks before M2 falls
+	input             mclk_ce,        // master clock enable
+	input             m2,             // M2 pin
+	input             cpu_ce,         // M2 falling edge
 	input             paused,         // This indicates the core is paused so anything using the master clock won't get messed up
+	input             pal_master,     // clk is the 26.6 MHz PAL/Dendy master instead of 21.48 MHz
 	input             reset,
 	input             vs_mode,        // Vs. motherboard memory configuration
 	input      [63:0] flags,          // Misc flags from ines header {prg_size(3), chr_size(3), mapper(8)}
@@ -64,6 +67,9 @@ module cart_top (
 	input             fds_auto_eject, // FDS Auto Swap Enabled
 	input       [1:0] max_diskside,   // FDS disk side count
 	input             fds_fast,       // FDS disk access speed
+	input             misc_wr,        // NES 2.0 misc ROM byte from the loader
+	input      [10:0] misc_addr,
+	input       [7:0] misc_data,
 	// savestates              
 	input       [63:0]  SaveStateBus_Din,
 	input       [ 9:0]  SaveStateBus_Adr,
@@ -87,6 +93,14 @@ tri1 [7:0] prg_dout_b, chr_dout_b;
 
 wire [13:0] chr_ain = chr_ex ? chr_ain_ex : chr_ain_orig;
 wire [2:0] prg_aoute_m413;
+
+// The 2A03 drives write data three master clocks after M2 rises. data_ce is the clock before,
+// so a register it loads shows the byte as it reaches the cart.
+reg  [1:0] m2_clocks = 2'd0;      // master clocks since M2 rose
+wire       data_ce = mclk_ce & m2 & (m2_clocks == 2'd2);
+always @(posedge clk)
+	if (mclk_ce)
+		m2_clocks <= ~m2 ? 2'd0 : (m2_clocks == 2'd3) ? 2'd3 : m2_clocks + 2'd1;
 
 // These memories are on the Vs. CPU board rather than any individual ROM
 // board. The CPU RAM has only eleven address inputs and therefore repeats four
@@ -172,6 +186,36 @@ MMC1 mmc1(
 // Games  : Donkey Kong                                                        //
 //*****************************************************************************//
 wire mapper28_en = me[0] | me[2] | me[3] | me[7] | me[94] | me[97] | me[180] | me[185] | me[28];
+
+// Family Trainer 3 (Bandai PT-554) adds an M50805 speech chip; its ROM comes as misc ROM
+wire speech_en = me[3] & flags[60];
+wire signed [15:0] speech_audio_s;
+pt554_speech pt554(
+	.clk        (clk),
+	.reset      (reset),
+	.enable     (speech_en),
+	.mclk_ce    (mclk_ce),
+	.pal_master (pal_master),
+	.ce         (ce),
+	.prg_ain    (prg_ain),
+	.prg_write  (prg_write),
+	.prg_din    (prg_din),
+	.rom_wr     (misc_wr),
+	.rom_waddr  (misc_addr),
+	.rom_wdata  (misc_data),
+	.audio      (speech_audio_s),
+	// savestates
+	.SaveStateBus_Din  (SaveStateBus_Din ),
+	.SaveStateBus_Adr  (SaveStateBus_Adr ),
+	.SaveStateBus_wren (SaveStateBus_wren),
+	.SaveStateBus_rst  (SaveStateBus_rst ),
+	.SaveStateBus_load (SaveStateBus_load ),
+	.SaveStateBus_Dout (SaveStateBus_wired_or[41])
+);
+
+// Speech is added to the inverted APU signal (silence near the top of the range)
+wire signed [17:0] speech_sum = $signed({2'b00, audio_out_b}) + 18'(speech_audio_s);
+wire [15:0] speech_audio = speech_sum < 0 ? 16'h0000 : speech_sum > 18'sh0FFFF ? 16'hFFFF : speech_sum[15:0];
 Mapper28 map28(
 	.clk        (clk),
 	.ce         (ce),
@@ -337,6 +381,7 @@ wire mmc3_en = me[118] | me[119] | me[47] | me[206] | me[112] | me[88] | me[154]
 MMC3 mmc3 (
 	.clk        (clk),
 	.ce         (ce),
+	.ce_data    (data_ce),
 	.enable     (mmc3_en),
 	.flags      (flags),
 	.prg_ain    (prg_ain),
@@ -417,8 +462,10 @@ MMC4 mmc4(
 // Notes  : Uses expansion audio and PPU hacks. Could use a thorough review.   //
 // Games  : Castlevania III, Just Breed                                        //
 //*****************************************************************************//
+`ifdef MISTER_DE25
 wire [15:0] mmc5_audio;
 wire [7:0] mmc5_data;
+`endif
 MMC5 mmc5(
 	.clk        (clk),
 	.ce         (ce),
@@ -903,7 +950,9 @@ Mapper68 map68(
 // Notes  : Audio needs better mixing/processing                               //
 // Games  : Gimmick!, Barcode World, Hebereke                                  //
 //*****************************************************************************//
+`ifdef MISTER_DE25
 wire [15:0] ss5b_audio;
+`endif
 Mapper69 map69(
 	.clk        (clk),
 	.ce         (ce),
@@ -1740,7 +1789,9 @@ VRC5 vrc5(
 // Notes  : External audio needs to be mixed correctly.                        //
 // Games  : Akamajou Densetsu, Esper Dream 2, Mouryou Senki Madara             //
 //*****************************************************************************//
+`ifdef MISTER_DE25
 wire [15:0] vrc6_audio;
+`endif
 VRC6 vrc6(
 	.clk        (clk),
 	.ce         (ce),
@@ -1779,7 +1830,9 @@ VRC6 vrc6(
 // Notes  : Audio mixing needs evaluation                                      //
 // Games  : Lagrange Point, Tiny Toon Aventures 2 (j)                          //
 //*****************************************************************************//
+`ifdef MISTER_DE25
 wire [15:0] vrc7_audio;
+`endif
 VRC7 vrc7(
 	.clk        (clk),
 	.ce         (ce),
@@ -1811,8 +1864,10 @@ VRC7 vrc7(
 // Notes  : This mapper requires submappers for correct operation              //
 // Games  : Digital Devil Story, Battle Fleet, Famista                         //
 //*****************************************************************************//
+`ifdef MISTER_DE25
 wire [15:0] n163_audio;
 wire [7:0] n163_data;
+`endif
 N163 n163(
 	.clk        (clk),
 	.ce         (ce),
@@ -2312,8 +2367,10 @@ Mapper413 map413 (
 // Games  : Bio Miracle for audio, Various unlicensed games for compatibility. //
 //*****************************************************************************//
 tri0 [1:0] fds_diskside;
+`ifdef MISTER_DE25
 wire [15:0] fds_audio;
 wire [7:0] fds_data;
+`endif
 MapperFDS mapfds(
 	.clk        (clk),
 	.ce         (ce),
@@ -2364,6 +2421,8 @@ MapperFDS mapfds(
 wire [5:0] exp_audioe;
 NSF nsfplayer(
 	.clk        (clk),
+	.pal_master (pal_master),
+	.paused     (paused),
 	.ce         (ce),
 	.enable     (me[31]),
 	.flags      (flags),
@@ -2397,6 +2456,9 @@ NSF nsfplayer(
 	.fds_din    (fds_data)
 );
 
+`ifndef MISTER_DE25
+wire [15:0] ss5b_audio;
+`endif
 SS5b_mixed snd_5bm (
 	.clk(clk),
 	.ce(ce),
@@ -2415,6 +2477,10 @@ SS5b_mixed snd_5bm (
 	.SaveStateBus_Dout (SaveStateBus_wired_or[13])
 );
 
+`ifndef MISTER_DE25
+wire [15:0] n163_audio;
+wire [7:0] n163_data;
+`endif
 namco163_mixed snd_n163 (
 	.clk(clk),
 	.ce(ce),
@@ -2442,6 +2508,10 @@ namco163_mixed snd_n163 (
 	.Savestate_MAPRAMReadData (SaveStateRAM_wired_or[0])
 );
 
+`ifndef MISTER_DE25
+wire [15:0] mmc5_audio;
+wire [7:0] mmc5_data;
+`endif
 mmc5_mixed snd_mmc5 (
 	.clk(clk),
 	.ce(ce),
@@ -2462,8 +2532,14 @@ mmc5_mixed snd_mmc5 (
 	.SaveStateBus_Dout (SaveStateBus_wired_or[17])
 );
 
+`ifndef MISTER_DE25
+wire [15:0] fds_audio;
+wire [7:0] fds_data;
+`endif
 fds_mixed snd_fds (
 	.clk(clk),
+	.pal_master(pal_master),
+	.paused(paused),
 	.ce(ce),
 	.enable(me[20] | (me[31] && exp_audioe[2])),
 	.wren(prg_write),
@@ -2481,8 +2557,13 @@ fds_mixed snd_fds (
 	.Savestate_MAPRAMReadData (SaveStateRAM_wired_or[3])
 );
 
+`ifndef MISTER_DE25
+wire [15:0] vrc7_audio;
+`endif
 vrc7_mixed snd_vrc7 (
 	.clk(clk),
+	.pal_master(pal_master),
+	.paused(paused),
 	.ce(ce),
 	.enable(me[85] | (me[31] && exp_audioe[1])),
 	.wren(prg_write),
@@ -2492,6 +2573,9 @@ vrc7_mixed snd_vrc7 (
 	.audio_out(vrc7_audio)
 );
 
+`ifndef MISTER_DE25
+wire [15:0] vrc6_audio;
+`endif
 vrc6_mixed snd_vrc6 (
 	.clk(clk),
 	.ce(ce),
@@ -2512,7 +2596,11 @@ vrc6_mixed snd_vrc6 (
 );
 
 
+`ifdef MISTER_DE25
 logic [1023:0] me;
+`else
+wire [1023:0] me;
+`endif
 
 always @* begin
 	me = 1024'd0;
@@ -2521,6 +2609,7 @@ always @* begin
 	// Mapper output to cart pins
 	{prg_aout[21:0], prg_allow,   chr_aout,   vram_a10,   vram_ce,   chr_allow,   prg_dout,   chr_dout,   irq,   audio} =
 	{prg_addr_b,     prg_allow_b, chr_addr_b, vram_a10_b, vram_ce_b, chr_allow_b, prg_dout_b, chr_dout_b, irq_b, audio_out_b};
+	if (speech_en) audio = speech_audio;
 
 	// Currently only used for Mapper 16 EEPROM. Expand if needed.
 	{mapper_addr, mapper_data_out, mapper_prg_write, mapper_ovr} = (me[159] | me[16]) ?
@@ -2572,7 +2661,7 @@ always @* begin
 end
 
 // savestates
-localparam SAVESTATE_MODULES    = 41;
+localparam SAVESTATE_MODULES    = 42;
 wire [63:0] SaveStateBus_wired_or[0:SAVESTATE_MODULES-1];
 
 assign SaveStateBus_Dout  = SaveStateBus_wired_or[ 0] | SaveStateBus_wired_or[ 1] | SaveStateBus_wired_or[ 2] | SaveStateBus_wired_or[ 3] | SaveStateBus_wired_or[ 4] |
@@ -2583,7 +2672,7 @@ assign SaveStateBus_Dout  = SaveStateBus_wired_or[ 0] | SaveStateBus_wired_or[ 1
 									  SaveStateBus_wired_or[25] | SaveStateBus_wired_or[26] | SaveStateBus_wired_or[27] | SaveStateBus_wired_or[28] | SaveStateBus_wired_or[29] |
 									  SaveStateBus_wired_or[30] | SaveStateBus_wired_or[31] | SaveStateBus_wired_or[32] | SaveStateBus_wired_or[33] | SaveStateBus_wired_or[34] |
 									  SaveStateBus_wired_or[35] | SaveStateBus_wired_or[36] | SaveStateBus_wired_or[37] | SaveStateBus_wired_or[38] | SaveStateBus_wired_or[39] |
-									  SaveStateBus_wired_or[40];
+									  SaveStateBus_wired_or[40] | SaveStateBus_wired_or[41];
 
 localparam SAVESTATERAM_MODULES    = 4;
 wire [7:0] SaveStateRAM_wired_or[0:SAVESTATERAM_MODULES-1];

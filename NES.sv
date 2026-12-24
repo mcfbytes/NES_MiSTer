@@ -3,7 +3,9 @@
 //
 // MiSTer port: Copyright (C) 2017,2018 Sorgelig
 
+`ifdef MISTER_DE25
 import regs_savestates::*;
+`endif
 module emu
 (
 	`include "sys/emu_ports.vh"
@@ -40,7 +42,9 @@ always @(posedge CLK_VIDEO) begin
 end
 
 wire vga_de;
+`ifdef MISTER_DE25
 wire [1:0] hide_overscan;
+`endif
 video_freak video_freak
 (
 	.*,
@@ -94,7 +98,12 @@ parameter CONF_STR = {
 	"H3P1FC3,PAL,Custom Palette;",
 	"P1-;",
 	"P1OIJ,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"P1O13,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+	"HAP1O13,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
+	"P1-;",
+	"H9P1O[82:81],Composite Filter,Off,Budget TV,Premium TV;",
+	"hAP1O[85:83],Comp. Brightness,Japan,USA,More,Much More,Too Much;",
+	"hAP1O[87:86],Comp. Sharpness,Off,Low,Medium,High;",
+	"P1-;",
 	"d6P1O5,Vertical Crop,Disabled,216p(5x);",
 	"d6P1o36,Crop Offset,0,2,4,8,10,12,-12,-10,-8,-6,-4,-2;",
 	"P1o78,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
@@ -122,8 +131,18 @@ parameter CONF_STR = {
 	"P4-;",
 	"P4O[66:65],RAM Clear,No,$00,$FF,Random;",
 	"P4O[64],PPU Reset Behavior,Famicom,NES;",
-	"P4OQ,Video Dijitter,Enabled,Disabled;",
+	"P4O[99:98],Reset Alignment,Fixed,Random,Specific;",
+	"hFHCP4O[101:100],Alignment,3,0,1,2;",
+	"hFhDP4O[104:102],Alignment,0,1,2,3,4,5,6,7;",
+	"hFhEP4O[107:105],Alignment,0,1,2,3,4;",
+	"hFHEP4O[108],APU Phase,Get,Put;",
+	"HAP4OQ,Video Dijitter,Enabled,Disabled;",
+	"hAP4-,Video Dijitter off (Composite);",
 	"P4O[69],Debug Dots,Off,On;",
+	"P4O[91],OAM Corruption,On,Off;",
+	"P4O[109],CHR Bank Glitch,Off,On;",
+	"P4O[96],CPU Pin 30,Off,On;",
+	"hDP4O[97],PAL Pad Diodes,Off,On;",
 	"H8P5,Vs. DIPs;",
 	"H8P5-;",
 	"H8P5O[73],Switch 0,Off,On;",
@@ -169,7 +188,11 @@ wire [1:0] buttons;
 wire [127:0] status;
 
 wire arm_reset = status[0];
+`ifdef MISTER_DE25
 assign hide_overscan = status[68:67];
+`else
+wire [1:0] hide_overscan = status[68:67];
+`endif
 wire [3:0] palette2_osd = status[49:47];
 wire [6:0] default_expansion = mapper_flags[59:53];
 wire vs_player_left = vs_system && (default_expansion == 7'h05);
@@ -190,11 +213,23 @@ wire [1:0] auto_sys_type = (mapper_flags[44:43] == 2'd1) ? 2'd3 :  // Vs. System
 wire [1:0] effective_sys_type = system_type_auto ? auto_sys_type
                                                   : (system_type_select[1:0] - 2'd1);
 wire pal_video = (effective_sys_type == 2'd1) || (effective_sys_type == 2'd2);
+reg  [1:0] applied_sys_type = 2'd0;      // region the master clock and the core run at
+wire applied_pal = (applied_sys_type == 2'd1) || (applied_sys_type == 2'd2);
 wire vs_system = (effective_sys_type == 2'd3);
 wire vs_header_zapper = vs_system && (default_expansion == 7'h07);
 wire vs_menu_hidden = ~vs_system;
 wire [7:0] vs_dip_switches = vs_menu_hidden ? 8'd0 : status[80:73];
-wire [15:0] status_menumask = {7'd0, vs_menu_hidden, (rom_loaded && mapper_has_savestate), en216p,
+
+// Native composite output exists only for the NTSC consumer PPU.
+wire composite_available = (effective_sys_type == 2'd0);
+// Budget TV: notch separation and a narrow chroma band. Premium TV: adaptive
+// comb and a wider chroma band.
+wire [1:0] composite_set = status[82:81];
+wire use_composite = (composite_set != 2'd0) && composite_available;
+wire composite_premium = (composite_set == 2'd2);
+
+wire [15:0] status_menumask = {status[99:98] == 2'd2, applied_sys_type == 2'd2, applied_sys_type == 2'd1, applied_pal,
+	1'b0, use_composite, ~composite_available, vs_menu_hidden, (rom_loaded && mapper_has_savestate), en216p,
 	~status[50], ~raw_serial, (palette2_osd != 3'd5), ~gg_avail, bios_loaded, ~bk_ena};
 
 // Figure out file types
@@ -244,20 +279,29 @@ assign BUTTONS[0] = osd_btn;
 wire rom_loaded;
 
 reg osd_btn = 0;
+`ifdef MISTER_DE25
 integer osd_timeout = 0;
+`endif
 always @(posedge clk) begin : osd_block
+`ifndef MISTER_DE25
+	integer timeout = 0;
+`endif
 
 	if(!RESET) begin
 		osd_btn <= 0;
-		if(osd_timeout < 61000000) begin
+`ifdef MISTER_DE25
+		if(osd_timeout < (applied_pal ? 75554356 : 61000000)) begin
 			osd_timeout <= osd_timeout + 1;
-			if (osd_timeout > 50000000)
+			if (osd_timeout > (applied_pal ? 61929800 : 50000000))
+`else
+		if(timeout < (applied_pal ? 75554356 : 61000000)) begin
+			timeout <= timeout + 1;
+			if (timeout > (applied_pal ? 61929800 : 50000000))
+`endif
 				osd_btn <= ~rom_loaded;
 		end
 	end
 end
-
-wire apu_ce;
 
 reg  [31:0] sd_lba;
 reg         sd_rd = 0;
@@ -284,14 +328,17 @@ wire        forced_scandoubler;
 
 wire [21:0] gamma_bus;
 
+`ifdef MISTER_DE25
 wire info_req;
 wire [7:0] info;
 wire clk;
 wire [7:0] file_input;
 wire loader_clk;
 reg save_wait;
+wire pll_busy;
 wire [1:0] ss_slot;
 wire statusUpdate;
+`endif
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
 	.clk_sys(clk),
@@ -325,7 +372,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.ioctl_addr(ioctl_addr),
 	.ioctl_wr(loader_clk),
 	.ioctl_dout(file_input),
-	.ioctl_wait(ioctl_wait | save_wait),
+	.ioctl_wait(ioctl_wait | save_wait | pll_busy),
 	.ioctl_index(filetype),
 
 	.sd_lba('{sd_lba}),
@@ -352,45 +399,62 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 
 assign joyA = joyA_unmod[23] ? 23'b0 : joyA_unmod;
 
+`ifdef MISTER_DE25
 assign info_req = diskside_info || ss_info_req || auto_info_req;
 assign info = ss_info_req ? ss_info : auto_info_req ? 8'd18 : {1'b0,diskside} + 3'd1;
+`else
+wire       info_req = diskside_info || ss_info_req || auto_info_req;
+wire [7:0] info     = ss_info_req ? ss_info : auto_info_req ? 8'd18 : {1'b0,diskside} + 3'd1;
+`endif
 
 wire clock_locked;
 wire clk85;
+`ifndef MISTER_DE25
+wire clk;
+`endif
 
 `ifdef MISTER_DE25
-// The DE25-Nano's IOPLL is fixed Integer-N at the NTSC clocks (de25/core_mhz): clk85 = 85.909091 MHz, CLK_VIDEO
-// = clk85/2, clk = clk85/4, and clk85 again at +208 degrees for SDRAM_CLK. PAL runs on the NTSC clock (0.9% fast).
+// No IOPLL here can be retuned: de25/rtl/pll.sv has one for each region and a clock selector, and pal_applied, the
+// last step of pll_region's sequence (SDRAM held, downloads stalled, core in reset), moves the selector.
 wire clk85_sdram;
+wire pal_applied;
+`endif
 pll pll
 (
 	.refclk(CLK_50M),
+`ifdef MISTER_DE25
 	.rst(0),
-	.outclk_0(clk85),
-	.outclk_1(CLK_VIDEO),
-	.outclk_2(clk),
-	.outclk_3(clk85_sdram),
-	.locked(clock_locked)
-);
+	.pal(pal_applied),
 `else
-pll pll
-(
-	.refclk(CLK_50M),
-	.rst(0),
+	.rst(pll_rst),
+`endif
 	.outclk_0(clk85),
 	.outclk_1(CLK_VIDEO),
 	.outclk_2(clk),
+`ifdef MISTER_DE25
+	.outclk_3(clk85_sdram),
+`else
 	.reconfig_to_pll(reconfig_to_pll),
 	.reconfig_from_pll(reconfig_from_pll),
+`endif
 	.locked(clock_locked)
 );
 
+`ifdef MISTER_DE25
+wire sdram_hold;
+wire sdram_ready;
+`else
 wire [63:0] reconfig_to_pll;
 wire [63:0] reconfig_from_pll;
 wire        cfg_waitrequest;
-reg         cfg_write;
-reg   [5:0] cfg_address;
-reg  [31:0] cfg_data;
+wire        cfg_write;
+wire        pll_rst;
+wire  [5:0] cfg_address;
+wire [31:0] cfg_data;
+wire        pll_busy;
+wire        pal_applied;
+wire        sdram_hold;
+wire        sdram_ready;
 
 pll_cfg pll_cfg
 (
@@ -406,38 +470,44 @@ pll_cfg pll_cfg
 	.reconfig_from_pll(reconfig_from_pll)
 );
 
-always @(posedge CLK_50M) begin : cfg_block
-	reg pald = 0, pald2 = 0;
-	reg [2:0] state = 0;
-
-	pald  <= (effective_sys_type == 2'd1);
-	pald2 <= pald;
-
-	cfg_write <= 0;
-	if(pald2 != pald) state <= 1;
-
-	if(!cfg_waitrequest) begin
-		if(state) state<=state+1'd1;
-		case(state)
-			1: begin
-					cfg_address <= 0;
-					cfg_data <= 0;
-					cfg_write <= 1;
-				end
-			3: begin
-					cfg_address <= 7;
-					cfg_data <= pald2 ? 2201376898 : 2537933971;
-					cfg_write <= 1;
-				end
-			5: begin
-					cfg_address <= 2;
-					cfg_data <= 0;
-					cfg_write <= 1;
-				end
-		endcase
-	end
-end
 `endif
+pll_region pll_region
+(
+	.clk_50(CLK_50M),
+	.clk(clk),
+	.clk_sdram(clk85),
+	.pal_req(pal_video),
+	.download(ioctl_download),
+	.locked(clock_locked),
+	.sdram_ready(sdram_ready),
+`ifdef MISTER_DE25
+	.cfg_waitrequest(1'b0),
+	.cfg_write(),
+	.cfg_address(),
+	.cfg_data(),
+	.pll_rst(),
+`else
+	.cfg_waitrequest(cfg_waitrequest),
+	.cfg_write(cfg_write),
+	.cfg_address(cfg_address),
+	.cfg_data(cfg_data),
+	.pll_rst(pll_rst),
+`endif
+	.sdram_hold(sdram_hold),
+	.busy(pll_busy),
+	.pal_applied(pal_applied)
+);
+
+// The core and its video follow the region only once the clocks run at it.
+always @(posedge clk) if(!pll_busy && pal_applied == pal_video) applied_sys_type <= effective_sys_type;
+
+
+// Hold the core in reset while the PLL is switched and for a while after.
+reg [7:0] pll_reset_cnt;
+always @(posedge clk) begin
+	if(pll_busy) pll_reset_cnt <= 8'hFF;
+	else if(pll_reset_cnt) pll_reset_cnt <= pll_reset_cnt - 1'd1;
+end
 
 // reset after download
 reg [7:0] download_reset_cnt;
@@ -477,7 +547,11 @@ wire [7:0] nes_joy_D = { joyD[0], joyD[1], joyD[2], joyD[3], joyD[7], joyD[6], j
 wire mic_button = joyA[9] | joyB[9];
 wire fds_btn = joyA[8] | joyB[8];
 
-reg [1:0] nes_ce;
+wire [2:0] nes_ce;
+wire [2:0] nes_ce_video;
+`ifdef MISTER_DE25
+wire mem_quiet;
+`endif
 
 wire raw_serial = |status[52:51];
 
@@ -492,7 +566,7 @@ wire vs_zapper_data;
 wire vs_zapper_en;
 
 always @(posedge clk) begin
-	reg [17:0] clk_cnt;
+	reg [18:0] clk_cnt;
 
 	if (raw_serial) begin
 		if (~USER_IN[6])
@@ -505,7 +579,7 @@ always @(posedge clk) begin
 	serial_d4_sr[0] <= ~USER_IN[4];
 
 	// Shift every 10ms
-	if (clk_cnt == 18'd214772) begin
+	if (clk_cnt == (applied_pal ? 19'd266017 : 19'd214772)) begin
 		serial_d4_sr <= serial_d4_sr << 1;
 		clk_cnt <= 0;
 	end
@@ -530,15 +604,24 @@ reg [4:0] joypad1_data, joypad2_data;
 wire joy0_d0 = snac_p2 ? ~USER_IN[6] : joypad_bits[0];
 wire joy1_d0 = snac_p2 ? ~USER_IN[6] : joypad_bits2[0];
 
+`ifdef MISTER_DE25
 logic [3:0] user_out_lo;
 assign USER_OUT[3:0] = user_out_lo;
 
+`endif
 always_comb begin
 	if (raw_serial) begin
+`ifdef MISTER_DE25
 		user_out_lo[0]  = joypad_out[0];
 		user_out_lo[1]  = ~joy_swap ? ~joypad_clock[1] : ~joypad_clock[0];
 		user_out_lo[2]  = snac_3d_glasses ? joypad_out[1] : 1'b1;
 		user_out_lo[3]  = ~joy_swap ? ~joypad_clock[0] : ~joypad_clock[1];
+`else
+		USER_OUT[0]  = joypad_out[0];
+		USER_OUT[1]  = ~joy_swap ? ~joypad_clock[1] : ~joypad_clock[0];
+		USER_OUT[2]  = snac_3d_glasses ? joypad_out[1] : 1'b1;
+		USER_OUT[3]  = ~joy_swap ? ~joypad_clock[0] : ~joypad_clock[1];
+`endif
 		joypad1_data = {2'b0, mic, 1'b0, ~joy_swap ? joy0_d0 : ~USER_IN[5]};
 		joypad2_data = {serial_d4, snac_3d_glasses ? 1'b1 : ~USER_IN[2], 2'b00, ~joy_swap ? ~USER_IN[5] : joy1_d0};
 
@@ -546,10 +629,17 @@ always_comb begin
 		// the consumer Zapper D3/D4 lines on controller 1.
 		if (vs_zapper_en) joypad1_data[0] = vs_zapper_data;
 	end else begin
+`ifdef MISTER_DE25
 		user_out_lo[0]  = 1'b1;
 		user_out_lo[1]  = 1'b1;
 		user_out_lo[2]  = 1'b1;
 		user_out_lo[3]  = 1'b1;
+`else
+		USER_OUT[0]  = 1'b1;
+		USER_OUT[1]  = 1'b1;
+		USER_OUT[2]  = 1'b1;
+		USER_OUT[3]  = 1'b1;
+`endif
 
 		joypad1_data = {2'b0, mic, paddle_en & paddle_btn, joypad_bits[0]};
 		joypad2_data = joypad_bits2[0];
@@ -571,7 +661,9 @@ always @(posedge clk) mic_cnt <= (mic_cnt == 8'd250) ? 8'd0 : mic_cnt + 1'b1;
 
 wire fkeyb = status[53];
 wire [3:0] key_out;
+`ifdef MISTER_DE25
 wire reset_nes;
+`endif
 keyboard fkey(
 	.clk(clk),
 	.reset(reset_nes || !fkeyb),
@@ -583,9 +675,12 @@ keyboard fkey(
 
 assign {UART_RTS, UART_DTR} = 1;
 wire [15:0] uart_data;
+`ifdef MISTER_DE25
 wire piano;
+`endif
 miraclepiano miracle(
 	.clk(clk),
+	.pal_master(applied_pal),
 	.reset(reset_nes || !piano),
 	.strobe(joypad_out[0]),
 	.joypad_o(),
@@ -602,11 +697,14 @@ wire zapper_mode = manual_lightgun_en ? status[33] : 1'b1;
 wire zapper_trigger_mode = manual_lightgun_en ? status[21] : 1'b1;
 assign vs_zapper_en = vs_system && (extend_serial_d4 || (!raw_serial && lightgun_en));
 
+`ifdef MISTER_DE25
 wire trigger;
 wire light;
 wire [1:0] reticle;
+`endif
 zapper zap (
 	.clk(clk),
+	.pal_master(applied_pal),
 	.reset(reset_nes | ~lightgun_en),
 	.mode(zapper_mode),
 	.trigger_mode(zapper_trigger_mode),
@@ -633,16 +731,29 @@ vs_zapper_serializer vs_zapper (
 );
 
 reg [7:0] paddle = 0;
+`ifdef MISTER_DE25
 reg [1:0] pdl_num = 0;
+`endif
 always @(posedge clk) begin
 	reg [7:0] old_pdl[4];
+`ifndef MISTER_DE25
+	reg [1:0] num = 0;
+`endif
 
 	for(reg [2:0] i=0; i<4; i++) begin
 		old_pdl[i] <= pdl[i];
+`ifdef MISTER_DE25
 		if($signed((pdl[i] - old_pdl[i])) > 4) pdl_num <= i[1:0];
+`else
+		if($signed((pdl[i] - old_pdl[i])) > 4) num <= i[1:0];
+`endif
 	end
 
+`ifdef MISTER_DE25
 	paddle <= pdl[pdl_num];
+`else
+	paddle <= pdl[num];
+`endif
 end
 
 localparam [7:0] paddle_off = 32; //middle point for Chase HQ
@@ -681,7 +792,13 @@ always @(posedge clk) begin
 end
 
 // Loader
+`ifndef MISTER_DE25
+wire [7:0] file_input;
+`endif
 wire [7:0] loader_input = (loader_busy && !downloading) ? !nsf ? bios_data : nsf_data : file_input;
+`ifndef MISTER_DE25
+wire       loader_clk;
+`endif
 wire [24:0] loader_addr;
 wire [7:0] loader_write_data;
 reg loader_reset;
@@ -690,9 +807,14 @@ wire [63:0] loader_flags;
 reg  [63:0] mapper_flags;
 wire fds = (mapper_flags[7:0] == 8'h14);
 wire nsf = (loader_flags[7:0] == 8'h1F);
+`ifdef MISTER_DE25
 assign piano = (mapper_flags[30]);
+`else
+wire piano = (mapper_flags[30]);
+`endif
 wire [3:0] prg_nvram = mapper_flags[34:31];
 wire loader_busy, loader_done, loader_fail;
+wire loader_mem_wait;
 wire [9:0] prg_mask, chr_mask;
 wire [1:0] clearval = status[66:65];
 wire [7:0] cleardata = (clearval == 3) ? random_byte : (clearval == 2 ? 8'hFF : 8'h00);
@@ -711,6 +833,7 @@ GameLoader loader
 	.mem_addr         ( loader_addr       ),
 	.mem_data         ( loader_write_data ),
 	.mem_write        ( loader_write      ),
+	.mem_wait         ( loader_mem_wait   ),
 	.mapper_flags     ( loader_flags      ),
 	.prg_mask         ( prg_mask          ),
 	.chr_mask         ( chr_mask          ),
@@ -730,34 +853,121 @@ always @(posedge clk) begin
 end
 
 reg led_blink;
+`ifdef MISTER_DE25
 int blink_cnt = 0;
+`endif
 always @(posedge clk) begin : blink_block
+`ifdef MISTER_DE25
 	blink_cnt <= blink_cnt + 1;
-	if(blink_cnt == 10000000) begin
+	if(blink_cnt == (applied_pal ? 12385960 : 10000000)) begin
 		blink_cnt <= 0;
+`else
+	int cnt = 0;
+	cnt <= cnt + 1;
+	if(cnt == (applied_pal ? 12385960 : 10000000)) begin
+		cnt <= 0;
+`endif
 		led_blink <= ~led_blink;
 	end;
 end
 
-assign reset_nes =
+// A cold start also restarts the cart; the reset button, a backup load and option changes
+// only pull /RES.
+wire cold_start =
 	~init_reset_n  ||
-	buttons[1]     ||
-	arm_reset      ||
 	download_reset ||
 	loader_fail    ||
+	(old_sys_type != applied_sys_type) ||
+	(pll_reset_cnt != 0);
+
+// The video holds a reset until its frame origin, where the PPU restarts. A Famicom warm reset
+// leaves the PPU running, so it is not held.
+wire ppu_on_res = status[64] && (applied_sys_type != 2'd2);
+reg  cold_held = 1;
+
+`ifdef MISTER_DE25
+assign reset_nes =
+`else
+wire reset_nes =
+`endif
+	cold_start     ||
+	buttons[1]     ||
+	arm_reset      ||
 	bk_loading     ||
 	bk_loading_req ||
-	hold_reset     ||
-	(old_sys_type != effective_sys_type);
+	(hold_reset && (ppu_on_res || cold_held)) ||
+	(old_align_osd != status[108:98]);
 
-reg [1:0] old_sys_type;
-always @(posedge clk) old_sys_type <= effective_sys_type;
+reg [1:0]  old_sys_type;
+reg [10:0] old_align_osd;
+always @(posedge clk) begin
+	old_sys_type  <= applied_sys_type;
+	old_align_osd <= status[108:98];
+	if (cold_start) cold_held <= 1;
+	else if (!reset_nes) cold_held <= 0;
+end
+
+// Reset alignment: Fixed is the good alignment, Specific a chosen lead and APU phase, Random a new
+// state at every reset. With NES wiring the release point sets both; with Famicom wiring the
+// alignment comes from power-on and the release point sets the APU phase.
+// NTSC points 0-11 are m0-m11, 12 and 13 are m5.5 and m11.5, and 14 is m5.5 with a late CPU core.
+// PAL m0-m7 start on a get and m8-m15 on a put. Dendy always releases at the end of the cycle.
+wire       sys_pal        = (applied_sys_type == 2'd1);
+wire       sys_dendy      = (applied_sys_type == 2'd2);
+wire       align_random   = (status[99:98] == 2'd1);
+wire       align_specific = (status[99:98] == 2'd2);
+
+// Specific: lead v is v masters more CPU lead than the default. NTSC lists the leads as 3,0,1,2.
+// Get is point 5 minus v, put four masters later on NTSC and eight on PAL.
+wire [1:0] lead_ntsc  = status[101:100];
+wire [2:0] lead_pal   = status[104:102];
+wire [2:0] lead_dendy = status[107:105];
+wire       phase_put  = status[108];
+wire [3:0] spec_point = sys_pal ? {phase_put, 3'd7 - lead_pal} : (phase_put ? 4'd9 : 4'd5) - {2'b00, lead_ntsc};
+wire [2:0] spec_align = sys_pal ? 3'd0 - lead_pal :
+                        sys_dendy ? ((lead_dendy == 3'd0) ? 3'd0 : 3'd5 - lead_dendy) :
+                        {1'b0, 2'd0 - lead_ntsc};
+
+// Random: a free-running counter, read when a reset starts. The point digit runs through every
+// release state and the alignment digit steps each time it wraps, so a power-on picks the pair
+// evenly. A region change reads both again in the new region's range.
+reg  [3:0] pick_point  = 4'd0;
+reg  [2:0] pick_align  = 3'd0;
+reg  [3:0] rand_point  = 4'd5;
+reg  [2:0] rand_align  = 3'd0;
+reg        reset_nes_d = 0;
+reg        cold_d      = 0;
+wire [3:0] point_last  = sys_pal ? 4'd15 : 4'd14;
+wire [2:0] align_last  = sys_pal ? 3'd7 : sys_dendy ? 3'd4 : 3'd3;
+wire       region_new  = (old_sys_type != applied_sys_type);
+always @(posedge clk) begin
+	reset_nes_d <= reset_nes;
+	cold_d      <= cold_start;
+	if (pick_point >= point_last) begin
+		pick_point <= 4'd0;
+		pick_align <= (pick_align >= align_last) ? 3'd0 : pick_align + 3'd1;
+	end else begin
+		pick_point <= pick_point + 4'd1;
+	end
+	if ((reset_nes && !reset_nes_d) || region_new)
+		rand_point <= (pick_point > point_last) ? 4'd0 : pick_point;
+	if ((cold_start && !cold_d) || region_new)
+		rand_align <= (pick_align > align_last) ? 3'd0 : pick_align;
+end
+
+// Fixed NTSC is lead 0: point 4, the same APU phase and start as point 5 with the PPU a master later.
+wire [3:0] res_point = align_random ? rand_point : align_specific ? spec_point : sys_pal ? 4'd7 : sys_dendy ? 4'd5 : 4'd4;
+wire [2:0] fc_align  = align_random ? rand_align : align_specific ? spec_align : (sys_pal || sys_dendy) ? 3'd0 : 3'd3;
 
 wire [17:0] bram_addr;
 wire [7:0] bram_din;
 wire [7:0] bram_dout;
 wire bram_write;
 wire bram_en;
+`ifndef MISTER_DE25
+wire trigger;
+wire light;
+`endif
 
 wire [1:0] diskside;
 reg       diskside_info;
@@ -772,25 +982,19 @@ wire gg_reset = (type_fds | type_gg | type_nes | type_nsf) && ioctl_download;
 
 // pause
 reg       pausecore;
-reg [1:0] videopause_ce;
 wire      corepaused;
 wire      refresh;
 wire      sleep_savestate;
 
 assign HDMI_FREEZE = corepaused;
 
-always_ff @(posedge clk) begin
+always_ff @(posedge clk)
 	pausecore <= sleep_savestate | (status[41] && OSD_STATUS && !ioctl_download && !reset_nes);
 
-	if (!corepaused) begin
-		videopause_ce <= nes_ce + 1'd1;
-	end else begin
-		videopause_ce <= videopause_ce + 1'd1;
-	end
-end
-
 wire nes_hblank, nes_hsync, nes_vsync, nes_vblank;
+wire signed [23:0] composite_a, composite_b;
 
+`ifdef MISTER_DE25
 wire [24:0] cpu_addr;
 wire [21:0] ppu_addr;
 wire cpu_read, cpu_write, ppu_read, ppu_write;
@@ -818,17 +1022,29 @@ wire [63:0] SaveStateBus_Dout;
 wire savestate_load;
 wire ss_save, ss_load, ss_info_req;
 wire mapper_has_savestate;
+`endif
 NES nes (
 	.clk             (clk),
 	.reset_nes       (reset_nes),
+	.cold_start      (cold_start),
 	.ppu_rst_behavior(status[64]),
 	.cold_reset      (downloading & (type_fds | type_nes)),
 	.pausecore       (pausecore),
 	.corepaused      (corepaused),
 	.debug_dots	     (status[69]),
-	.sys_type        (effective_sys_type),
+	.oam_corrupt     (~status[91]),
+	.chr_settle      (status[109]),
+	.pin30           (status[96]),
+	.pad_diodes      (status[97] & (applied_sys_type == 2'd1)),
+	.sys_type        (applied_sys_type),
+	.cpu_ppu_align   (fc_align),
+	.res_point       (res_point),
 	.vs_dip_switches (vs_dip_switches),
 	.nes_div         (nes_ce),
+`ifdef MISTER_DE25
+	.mem_quiet       (mem_quiet),
+`endif
+	.video_div       (nes_ce_video),
 	.mapper_flags    (downloading ? 64'd0 : mapper_flags),
 	.gg              (status[20]),
 	.gg_code         (gg_code),
@@ -839,7 +1055,6 @@ NES nes (
 	.audio_channels  (5'b11111),
 	.int_audio       (int_audio),
 	.ext_audio       (ext_audio),
-	.apu_ce          (apu_ce),
 	// Video
 	.ex_sprites      (status[25]),
 	.color           (color),
@@ -847,11 +1062,13 @@ NES nes (
 	.hblank          (nes_hblank),
 	.vsync           (nes_vsync),
 	.vblank          (nes_vblank),
+	.composite_a     (composite_a),
+	.composite_b     (composite_b),
 	.emphasis        (emphasis),
 	.cycle           (cycle),
 	.scanline        (scanline),
 	.mask            (hide_overscan[1] ? 2'b00 : status[28:27]),
-	.dejitter_timing (status[26]),
+	.dejitter_timing (status[26] | use_composite), // replacement dots would break the carrier
 	// User Input
 	.joypad_out      (joypad_out),
 	.joypad_clock    (joypad_clock),
@@ -864,6 +1081,9 @@ NES nes (
 	.fds_auto_eject  (fds_auto_eject),
 	.max_diskside    (max_diskside),
 	.fds_fast        (fds_fast),
+	.misc_wr         (loader_write && loader_addr[24:11] == 14'h2000), // misc ROM loads from 0x1000000
+	.misc_addr       (loader_addr[10:0]),
+	.misc_data       (loader_write_data),
 
 	// Memory transactions
 	.cpumem_addr     (cpu_addr ),
@@ -919,7 +1139,16 @@ NES nes (
 	.SAVE_out_done           (ss_ack)            // should be one cycle high when write is done or read value is valid
 );
 
+`ifndef MISTER_DE25
+wire [24:0] cpu_addr;
+wire [21:0] ppu_addr;
+wire        cpu_read, cpu_write, ppu_read, ppu_write;
+wire  [7:0] cpu_dout, cpu_din, ppu_dout, ppu_din;
+`endif
 
+`ifndef MISTER_DE25
+wire [2:0] emphasis;
+`endif
 
 wire [7:0] bios_data;
 wire bios_download = downloading & type_bios;
@@ -959,6 +1188,11 @@ reg [24:0] loader_addr_mem;
 
 reg loader_write_triggered;
 
+// A loader write is pending from the strobe until its SDRAM request has been raised and dropped.
+// GameLoader holds its own writes and the SDRAM keeps the loader's address until then.
+assign loader_mem_wait = loader_write_triggered | loader_write_mem;
+wire   loader_mem_active = downloading | loader_busy | loader_mem_wait;
+
 always @(posedge clk) begin
 	if(loader_write) begin
 		loader_write_triggered <= 1'b1;
@@ -986,17 +1220,20 @@ wire        ch2_rd   = sleep_savestate ? Savestate_SDRAMRdEn      : save_rd;
 
 assign Savestate_SDRAMReadData = save_dout;
 
+`ifdef MISTER_DE25
 wire [7:0] save_dout;
 wire save_busy;
 wire [15:0] sdram_ss_in;
 wire [15:0] sdram_ss_out;
-`ifdef MISTER_DE25
 // the PLL's locked output is asynchronous to clk85: two flops before the SDRAM controller's init
 reg [1:0] sdram_init_sr = 2'b11;
 always @(posedge clk85) sdram_init_sr <= {sdram_init_sr[0], !clock_locked};
 wire sdram_init = sdram_init_sr[1];
-`endif
+// toggles every clk: the SDRAM controller finds clk's edges with it (rtl/sdram.sv)
+reg sdram_phase = 0;
+always @(posedge clk) sdram_phase <= ~sdram_phase;
 
+`endif
 sdram sdram
 (
 	.*,
@@ -1005,19 +1242,21 @@ sdram sdram
 	.clk        ( clk85           ),
 `ifdef MISTER_DE25
 	.clk_ph     ( clk85_sdram     ),
-	.ch2_ok     ( corepaused | ^nes_ce ), // nes_ce 1-2: PPU/CPU slots start at nes_ce 3->0 and 0->1
-`endif
-`ifdef MISTER_DE25
+	.phase      ( sdram_phase     ),
+	.pal        ( applied_pal     ),
+	.ch2_ok     ( corepaused | mem_quiet ),
 	.init       ( sdram_init      ),
 `else
 	.init       ( !clock_locked   ),
 `endif
+	.hold       ( sdram_hold      ),
+	.ready      ( sdram_ready     ),
 
 	// cpu/chipset interface
-	.ch0_addr   (  (downloading | loader_busy) ? loader_addr_mem       : {3'b0, ppu_addr}  ),
+	.ch0_addr   (  loader_mem_active           ? loader_addr_mem       : {3'b0, ppu_addr}  ),
 	.ch0_wr     (                                loader_write_mem      | ppu_write ),
-	.ch0_din    (  (downloading | loader_busy) ? loader_write_data_mem : ppu_dout  ),
-	.ch0_rd     ( ~(downloading | loader_busy)                         & ppu_read  ),
+	.ch0_din    (  loader_mem_active           ? loader_write_data_mem : ppu_dout  ),
+	.ch0_rd     ( ~loader_mem_active                                   & ppu_read  ),
 	.ch0_dout   ( ppu_din   ),
 	.ch0_busy   ( ),
 
@@ -1042,6 +1281,9 @@ sdram sdram
 	.ss_out     (sdram_ss_out)
 );
 
+`ifndef MISTER_DE25
+wire [7:0] save_dout;
+`endif
 assign sd_buff_din = bram_en ? eeprom_dout : save_dout;
 
 wire [7:0] eeprom_dout;
@@ -1054,8 +1296,8 @@ dpram #(" ", 11) eeprom
 	.q_a(bram_din),
 
 `ifdef MISTER_DE25
-	// one clock for both ports (Agilex 5 has no two-clock true dual-port RAM): clk is clk85/4 of the same PLL, so
-	// every clk edge is a clk85 edge, and clk's one-cycle write strobes hold for four clk85 cycles
+	// one clock for both ports (Agilex 5 has no two-clock true dual-port RAM): clk is clk85/4 (PAL: /3) of the same
+	// PLL, so every clk edge is a clk85 edge, and clk's one-cycle write strobes hold for all of them
 	.clock_b(clk85),
 `else
 	.clock_b(clk),
@@ -1066,7 +1308,13 @@ dpram #(" ", 11) eeprom
 	.q_b(eeprom_dout)
 );
 
+`ifndef MISTER_DE25
+wire save_busy;
+`endif
 reg save_rd, save_wr;
+`ifndef MISTER_DE25
+reg save_wait;
+`endif
 reg [18:0] save_addr;
 
 always @(posedge clk) begin
@@ -1093,6 +1341,9 @@ always @(posedge clk) begin
 end
 
 reg bk_pending;
+`ifndef MISTER_DE25
+wire save_written, mapper_has_flashsaves;
+`endif
 always @(posedge clk) begin
 	if ((mapper_flags[25] || vs_system || fds || mapper_has_flashsaves) && ~OSD_STATUS && save_written)
 		bk_pending <= 1'b1;
@@ -1141,12 +1392,14 @@ wire [2:0] scale = status[3:1];
 wire [2:0] sl = scale ? scale - 1'd1 : 3'd0;
 assign VGA_SL = sl[1:0];
 
+`ifndef MISTER_DE25
+wire [1:0] reticle;
+`endif
 wire hold_reset;
 wire ce_pix;
 wire HSync,VSync,HBlank,VBlank;
 wire [7:0] R,G,B;
 
-wire [1:0] nes_ce_video = corepaused ? videopause_ce : nes_ce;
 
 video video
 (
@@ -1154,7 +1407,7 @@ video video
 	.clk(clk),
 	.reset(reset_nes),
 	.cnt(nes_ce_video),
-	.sys_type(effective_sys_type),
+	.sys_type(applied_sys_type),
 	.vs_ppu_type(mapper_flags[48:45]),
 	.nes_hsync(nes_hsync),
 	.nes_hblank(nes_hblank),
@@ -1173,17 +1426,91 @@ video video
 	.pal_video(pal_video)
 );
 
-video_mixer #(260, 0, 1) video_mixer
+// The console hands over two composite samples per master clock; CLK_VIDEO
+// runs at twice that rate and takes them in turn.
+reg comp_toggle = 0;
+always @(posedge clk) comp_toggle <= ~comp_toggle;
+
+reg comp_toggle_d;
+reg signed [23:0] comp_sample;
+always @(posedge CLK_VIDEO) begin
+	comp_toggle_d <= comp_toggle;
+	comp_sample <= (comp_toggle != comp_toggle_d) ? composite_a : composite_b;
+end
+
+// Brightness moves the black point relative to blanking, Q2.13 volts. The
+// NES has no pedestal, so a set expecting the NTSC-M 7.5 IRE setup crushes
+// its blacks; +11 IRE puts $0D, 80 mV under blanking at the jack, at black.
+wire [15:0] comp_brightness = status[85:83] == 3'd1 ? 16'hFE49 : status[85:83] == 3'd2 ? 16'd292 :
+	status[85:83] == 3'd3 ? 16'd643 : status[85:83] == 3'd4 ? 16'd936 : 16'd0;
+
+// 2728 samples per line: 227 subcarrier cycles and four samples over.
+// Composite receiver: sync, blanking and pixels all come from the waveform.
+// The decoded stream is 21.5 MHz pixels on CLK_VIDEO, so the scandoubler and
+// HQ2x stay off while it is selected.
+wire comp_pix, comp_hs, comp_vs, comp_hb, comp_vb;
+wire [7:0] comp_r, comp_g, comp_b;
+
+composite_decoder #(.SPC(12), .HCNT_W(12), .LUMA_LP(6), .PIX_DIV(4)) composite_decoder
+(
+	.clk(CLK_VIDEO),
+	.reset(reset_nes),
+	.ce(1'b1),
+	.comp(comp_sample),
+	.sat(8'd128),
+	.hue(8'd0),
+	.chroma_trail(composite_premium ? 4'd2 : 4'd3),   // 4 or 8 sample time constant
+	.sharpness({status[87:86], 2'b00}),
+	.black_stretch(2'd0),
+	.brightness(comp_brightness),
+	.contrast(16'd2857),   // 0.714 V to white
+	.comb_mode(composite_premium ? 2'd2 : 2'd0),
+	.ce_out(),
+	.pix_out(comp_pix),
+	.hs_out(comp_hs),
+	.vs_out(comp_vs),
+	.hb_out(comp_hb),
+	.vb_out(comp_vb),
+	.r_out(comp_r),
+	.g_out(comp_g),
+	.b_out(comp_b)
+);
+
+wire comp_hb_c, comp_vb_c;
+composite_crop composite_crop
+(
+	.clk(CLK_VIDEO),
+	.pix(comp_pix),
+	.hb_in(comp_hb),
+	.vb_in(comp_vb),
+	.mode(hide_overscan),
+	.hb_out(comp_hb_c),
+	.vb_out(comp_vb_c)
+);
+
+video_mixer #(.LINE_LENGTH(260), .HALF_DEPTH(0), .GAMMA(1)) video_mixer
 (
 	.*,
+	.ce_pix(use_composite ? comp_pix : ce_pix),
+	.R(use_composite ? comp_r : R),
+	.G(use_composite ? comp_g : G),
+	.B(use_composite ? comp_b : B),
+	.HSync(use_composite ? comp_hs : HSync),
+	.VSync(use_composite ? comp_vs : VSync),
+	.HBlank(use_composite ? comp_hb_c : HBlank),
+	.VBlank(use_composite ? comp_vb_c : VBlank),
 	.freeze_sync(),
 	.VGA_DE(vga_de),
-	.hq2x(scale==1),
-	.scandoubler(scale || forced_scandoubler)
+	.hq2x(scale==1 && !use_composite),
+	.scandoubler((scale || forced_scandoubler) && !use_composite)
 );
 
 ////////////////////////////  CODES  ///////////////////////////////////
 
+`ifndef MISTER_DE25
+reg [128:0] gg_code;
+wire gg_avail;
+`endif
 
 // Code layout:
 // {clock bit, code flags,     32'b address, 32'b compare, 32'b replace}
@@ -1223,6 +1550,9 @@ end
 
 reg bk_ena = 0;
 reg old_downloading = 0;
+`ifndef MISTER_DE25
+reg [1:0] max_diskside = 2'd3;
+`endif
 always @(posedge clk) begin
 	old_downloading <= downloading;
 	if(~old_downloading & downloading) bk_ena <= 0;
@@ -1238,6 +1568,9 @@ reg  bk_loading = 0;
 reg  bk_loading_req = 0;
 reg  bk_request = 0;
 wire bk_busy = (bk_state == S_COPY);
+`ifndef MISTER_DE25
+reg  fds_busy;
+`endif
 
 wire [10:0] save_sz = vs_system ? 11'd3 :
                       fds ? rom_sz[17:9] :
@@ -1248,15 +1581,31 @@ wire [10:0] save_sz = vs_system ? 11'd3 :
 typedef enum bit [1:0] { S_IDLE, S_COPY } mystate;
 mystate bk_state = S_IDLE;
 
+`ifdef MISTER_DE25
 reg save_old_load = 0, save_old_save = 0;
 reg save_old_downloading = 0;
+`endif
 always @(posedge clk) begin : save_block
+`ifdef MISTER_DE25
 	reg old_ack;
+`else
+	reg old_load = 0, old_save = 0, old_ack;
+	reg old_downloading = 0;
+`endif
 
+`ifdef MISTER_DE25
 	save_old_downloading <= downloading;
+`else
+	old_downloading <= downloading;
+`endif
 
+`ifdef MISTER_DE25
 	save_old_load <= bk_load & bk_ena;
 	save_old_save <= bk_save & bk_ena;
+`else
+	old_load <= bk_load & bk_ena;
+	old_save <= bk_save & bk_ena;
+`endif
 	old_ack  <= sd_ack;
 	fds_busy <= (bk_state != S_IDLE) || bk_request;
 
@@ -1266,11 +1615,19 @@ always @(posedge clk) begin : save_block
 		bk_state <= S_IDLE;
 		bk_request <= 0;
 	end else if(bk_state == S_IDLE) begin
+`ifdef MISTER_DE25
 		if((~save_old_load & bk_load) | (~save_old_save & bk_save)) begin
+`else
+		if((~old_load & bk_load) | (~old_save & bk_save)) begin
+`endif
 			bk_loading <= bk_load;
 			bk_request <= 1;
 		end
+`ifdef MISTER_DE25
 		if(save_old_downloading & ~downloading & |img_size & bk_ena) begin
+`else
+		if(old_downloading & ~downloading & |img_size & bk_ena) begin
+`endif
 			bk_loading <= 1;
 			bk_request <= 1;
 		end
@@ -1297,10 +1654,36 @@ end
 
 ///////////////////////////// savestates /////////////////////////////////
 
+`ifndef MISTER_DE25
+wire [63:0] ss_dout, ss_din;
+wire [27:2] ss_addr;
+wire  [7:0] ss_be;
+wire        ss_rnw, ss_req, ss_ack;
+`endif
 
+`ifndef MISTER_DE25
+wire [24:0] Savestate_SDRAMAddr;
+wire        Savestate_SDRAMRdEn;
+wire        Savestate_SDRAMWrEn;
+wire [7:0]  Savestate_SDRAMWriteData;
+wire [7:0]  Savestate_SDRAMReadData;
+`endif
 
+`ifndef MISTER_DE25
+wire [63:0] SaveStateBus_Din;
+wire [9:0]  SaveStateBus_Adr;
+wire        SaveStateBus_wren;
+wire        SaveStateBus_rst;
+wire [63:0] SaveStateBus_Dout;
+wire        savestate_load;
+`endif
 
+`ifdef MISTER_DE25
 assign sdram_ss_in = SS_Ext[15:0];
+`else
+wire [15:0] sdram_ss_in = SS_Ext[15:0];
+wire [15:0] sdram_ss_out;
+`endif
 
 wire [63:0] SS_Ext;
 wire [63:0] SS_Ext_BACK;
@@ -1324,7 +1707,15 @@ ddram ddram
 );
 
 // saving with keyboard/OSD/gamepad
+`ifndef MISTER_DE25
+wire [1:0] ss_slot;
+`endif
 wire [7:0] ss_info;
+`ifndef MISTER_DE25
+wire ss_save, ss_load, ss_info_req;
+wire mapper_has_savestate;
+wire statusUpdate;
+`endif
 
 //Ignore F1-F4 when famicom keyboard is enabled
 wire skip_ps2 = (ps2_key[7:0] == 'h04) || (ps2_key[7:0] == 'h05) || (ps2_key[7:0] == 'h06) || (ps2_key[7:0] == 'h0C);
@@ -1371,6 +1762,7 @@ module GameLoader
 	input         indata_clk,
 	input         clearval,
 	input   [7:0] cleardata,
+	input         mem_wait,       // previous write still pending; hold internal writes
 	output reg [24:0] mem_addr,
 	output [7:0]  mem_data,
 	output        mem_write,
@@ -1400,7 +1792,7 @@ wire has_chr_ram = ~is_nes20 ? (chrrom == 0) : |chrram;
 assign mem_data = (state == S_CLEARRAM || (~copybios && state == S_COPYBIOS)) ? (clearval && ~(state == S_COPYBIOS) ? (mapper == 8'd232 ? 8'h00 : cleardata) : 8'h00) : indata;
 assign mem_write = (((bytes_left != 0) && (state == S_LOADPRG || state == S_LOADCHR || state == S_LOADEXTRA)
 	|| (downloading && (state == S_LOADHEADER || state == S_LOADFDS || state == S_LOADNSFH || state == S_LOADNSFD))) && indata_clk)
-	|| ((bytes_left != 0) && ((state == S_CLEARRAM) || (state == S_COPYBIOS) || (state == S_COPYPLAY)) && clearclk == 4'h2);
+	|| ((bytes_left != 0) && ((state == S_CLEARRAM) || (state == S_COPYBIOS) || (state == S_COPYPLAY)) && clearclk == 4'h2 && !mem_wait);
 
 // detect iNES2.0 compliant header
 wire is_nes20 = (ines[7][3:2] == 2'b10);
@@ -1468,7 +1860,9 @@ wire       mapper99_dual = mapper99 && (vs_hardware_type == 4'd5);
 wire       mapper99_raid = mapper99 && (vs_hardware_type == 4'd6);
 wire has_saves = ines[6][1];
 
-assign mapper_flags[63:60] = 4'd0;
+wire       has_misc_rom = is_nes20 && ines[14][1:0] != 2'd0;
+assign mapper_flags[63:61] = 3'd0;
+assign mapper_flags[60]    = has_misc_rom;                      // NES 2.0 misc ROM present
 assign mapper_flags[59:53] = is_nes20 ? ines[15][6:0] : 7'd0; // NES 2.0 default expansion device
 assign mapper_flags[52:49] = vs_hardware_type; // Vs. hardware/protection type
 assign mapper_flags[48:45] = (is_nes20 && (ines[7][1:0] == 2'd1)) ? ines[13][3:0] : 4'd0; // Vs. PPU type
@@ -1573,7 +1967,8 @@ always @(posedge clk) begin
 				state <= S_LOADEXTRA;
 				mem_addr <= 25'b1_0000_0000_0000_0000_0000_0000; // Address for Extra
 				//Replace with calculation based on file size requires actual file size?
-				bytes_left <= ({ines2mapper[1:0],mapper} == 10'd413) ? 25'b0_1000_0000_0000_0000_0000_0000 : 25'd0;
+				bytes_left <= ({ines2mapper[1:0],mapper} == 10'd413) ? 25'b0_1000_0000_0000_0000_0000_0000 :
+					has_misc_rom ? 25'h1FFFFFF : 25'd0; // misc ROM runs to the end of the file
 			end
 		end
 		S_LOADEXTRA: begin
@@ -1632,7 +2027,7 @@ always @(posedge clk) begin
 			end
 		end
 		S_CLEARRAM: begin // Read the next |bytes_left| bytes into |mem_addr|
-			clearclk <= clearclk + 4'h1;
+			if (clearclk != 4'h2 || !mem_wait) clearclk <= clearclk + 4'h1;
 			if (bytes_left != 21'h0) begin
 				if (clearclk == 4'hF) begin
 					bytes_left <= bytes_left - 1'd1;
@@ -1648,7 +2043,7 @@ always @(posedge clk) begin
 			end
 		end
 		S_COPYBIOS: begin // Read the next |bytes_left| bytes into |mem_addr|
-			clearclk <= clearclk + 4'h1;
+			if (clearclk != 4'h2 || !mem_wait) clearclk <= clearclk + 4'h1;
 			if (bytes_left != 21'h0) begin
 				if (clearclk == 4'hF) begin
 					bytes_left <= bytes_left - 1'd1;
@@ -1696,7 +2091,7 @@ always @(posedge clk) begin
 			end
 		end
 		S_COPYPLAY: begin // Read the next |bytes_left| bytes into |mem_addr|
-			clearclk <= clearclk + 4'h1;
+			if (clearclk != 4'h2 || !mem_wait) clearclk <= clearclk + 4'h1;
 			if (bytes_left != 21'h0) begin
 				if (clearclk == 4'hF) begin
 					bytes_left <= bytes_left - 1'd1;

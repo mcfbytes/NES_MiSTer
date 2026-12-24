@@ -1,6 +1,8 @@
 // Namco mappers
 
+`ifdef MISTER_DE25
 import regs_savestates::*;
+`endif
 module N163(
 	input        clk,         // System clock
 	input        ce,          // M2 ~cpu_clk
@@ -484,7 +486,11 @@ module namco163_sound(
 	input         Savestate_MAPRAMRdEn,    
 	input         Savestate_MAPRAMWrEn,    
 	input  [7:0]  Savestate_MAPRAMWriteData,
+`ifdef MISTER_DE25
 	output logic [7:0]  Savestate_MAPRAMReadData
+`else
+	output [7:0]  Savestate_MAPRAMReadData
+`endif
 );
 
 reg carry;

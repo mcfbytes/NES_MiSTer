@@ -1,0 +1,50 @@
+# The NES core on the DE25-Nano
+
+What this port changes in the core, and why. The shell and the framework are in [DE25.md](DE25.md).
+
+## The DE10 text is upstream's
+
+Every DE25 edit to a Verilog file of the core is under `` `ifdef MISTER_DE25 ``; `tb/de25/nes_de10_same.sh` checks that
+the rest is upstream's, line for line, but for the capability string in `NES.sv`. VHDL has no preprocessor: the four
+VM2413 files that Quartus Prime Pro refuses are copies in `de25/rtl/vm2413`, and the same script checks that they are
+upstream's files with only the listed edits. When upstream changes, pass the new commit as BASE and move the default.
+
+## Clocks
+
+The DE10 retunes one PLL between NTSC and PAL/Dendy. No IOPLL on this board can be retuned that way, so there are two,
+both always running, and four glitch-free selectors (`de25/rtl/pll.sv`, `de25_clkmux`):
+
+| | NTSC (`de25/core_mhz`) | PAL, Dendy (`de25/vid_alt_mhz`) | DE10 PAL |
+|---|---|---|---|
+| clk85 (SDRAM) | 85.909091 | 79.807692 | 79.805136 |
+| CLK_VIDEO | 42.954545 | 53.205128 | 53.203424 |
+| clk (master) | 21.477273 | 26.602564 | 26.601712 |
+
+PAL is 32 ppm fast, the closest one integer IOPLL gets from 50 MHz. `rtl/pll_region.sv` is upstream's and unmodified:
+its reconfiguration writes go nowhere and its `pal_applied`, the last step of its sequence, moves the selectors. From
+0.6 us before to 5 us after, it holds the SDRAM controller at NOP, the core in reset and downloads stalled.
+`make-ip.sh` writes the PAL PLL and the selector only beside a `de25/vid_mhz`, so that file repeats `core_mhz`; the
+`de25_pll_vid` it makes is not in the qsf. Two PLLs and four selectors have not been fitted yet (UNMEASURED).
+
+## SDRAM
+
+The chip needs tRCD of 2 clocks here, one more than upstream's controller gives, and requests are sampled two clk85
+after the clk edge that launches them. `rtl/sdram.sv` finds that edge with a toggle (`sdram_phase`), so a request is taken
+at a fixed point. Save and savestate traffic (channel 2) starts only when neither the PPU nor the CPU can ask within the
+next access (`mem_quiet`, or while the core is paused). At the PAL clocks accesses are 7 clk85 apart (87.7 ns); at NTSC
+they stay 8 apart (93.1 ns).
+
+BENCH (2026-12-24, Verilator, the real `NES` module and controller, a program that reads VRAM and runs DMC and
+OAM DMA while rendering, channel 2 busy): clk85 edges from the data's arrival to the clk edge that uses it, worst over
+all alignments and release points tried. The multicycle constraint needs 2.
+
+| | NTSC, Vs. | PAL | Dendy |
+|---|---|---|---|
+| PPU read | 3 | 2 | 2 |
+| CPU read, at `cart_ce` | 3 | 5 | 5 |
+| CPU read, at `cpu_ce` | 11 | 11 | 11 |
+
+## RAMs
+
+Quartus Prime Pro leaves a byte-enabled true dual-port RAM in logic (Info 276007). `nes_wide_ram`
+(`de25/rtl/nes_ram_a5.sv`) is one RAM per byte, for the PPU's OAM and the composite decoder's line store.

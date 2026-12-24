@@ -1,6 +1,8 @@
 // J. Y. Company mappers
 
+`ifdef MISTER_DE25
 import regs_savestates::*;
+`endif
 module multiplier (
   input clk,
   input ce,
@@ -103,7 +105,11 @@ wire [21:0] prg_aout;
 reg [21:0] chr_aout;
 wire prg_allow;
 wire chr_allow;
+`ifdef MISTER_DE25
 logic vram_a10;
+`else
+wire vram_a10;
+`endif
 reg [7:0] chr_dout, prg_dout;
 wire vram_ce;
 wire [15:0] flags_out = {12'h0, 1'b1, 1'b0, prg_bus_write, 1'b0};
@@ -138,7 +144,11 @@ reg [7:0] accumtest;
 
 reg old_a12;
 reg irq_enable;
+`ifdef MISTER_DE25
 logic irq_source;
+`else
+wire irq_source;
+`endif
 assign irq = irq_pending && irq_enable;
 reg irq_pending;
 reg irq_en;
@@ -337,7 +347,11 @@ always @* begin
 end
 
 // Compute PRG address to read from.
+`ifdef MISTER_DE25
 logic [1:0] prg_reg;
+`else
+wire [1:0] prg_reg;
+`endif
 always @* begin
 	casez({prg_6xxx, bank_mode[1:0]})
 		3'b000: prg_reg = {2'b11};                       // $8000-$FFFF
@@ -348,7 +362,11 @@ always @* begin
 end
 wire [7:0] bank_val = (!bank_mode[2] && prg_reg == 2'b11) ? 8'hFF : prg_bank[prg_reg];
 wire [6:0] bank_order = bank_mode[1:0] == 2'b11 ? {bank_val[0], bank_val[1], bank_val[2], bank_val[3], bank_val[4], bank_val[5], bank_val[6]} : bank_val[6:0];
+`ifdef MISTER_DE25
 logic [5:0] prg_sel;
+`else
+wire [5:0] prg_sel;
+`endif
 always @* begin
 	casez({prg_6xxx, bank_mode[1:0]})
 		3'b000: prg_sel = {bank_order[3:0], prg_ain[14:13]}; //
@@ -363,15 +381,32 @@ assign prg_allow = (prg_ain >= 16'h6000) && (prg_ram ? ram_support : !prg_write)
 
 reg [1:0] chr_latch;
 // latch is set to 0 when the PPU reads from $0FD8-$0FDF/$1FD8-$1FDF and to 1 when the PPU reads from $0FE8-$0FEF/$1FE8-$1FEF.
+// It switches as the read ends, so the trigger byte comes from the old bank.
+reg        rd_last;
+reg [13:0] rd_addr;
+always @(posedge clk)
+if (SaveStateBus_load) begin
+	rd_last <= 0;
+end else if (~paused) begin
+	rd_last <= chr_read;
+	if (chr_read)
+		rd_addr <= chr_ain_o;
+end
+wire rd_end = rd_last & ~chr_read;
+
 always @(posedge clk)
 if (~enable) begin
 	chr_latch <= 2'b00;
 end else if (SaveStateBus_load) begin
 	chr_latch <= SS_MAP6[11:10];
-end else if (~paused && chr_read) begin
-	chr_latch[chr_ain_o[12]] <= outer_bank[7] && (((chr_ain_o & 14'h2ff8) == 14'h0fd8) ? 1'd0 : ((chr_ain_o & 14'h2ff8) == 14'h0fe8) ? 1'd1 : chr_latch[chr_ain_o[12]]);
+end else if (~paused && rd_end) begin
+	chr_latch[rd_addr[12]] <= outer_bank[7] && (((rd_addr & 14'h2ff8) == 14'h0fd8) ? 1'd0 : ((rd_addr & 14'h2ff8) == 14'h0fe8) ? 1'd1 : chr_latch[rd_addr[12]]);
 end
+`ifdef MISTER_DE25
 logic [2:0] chr_reg;
+`else
+wire [2:0] chr_reg;
+`endif
 always @* begin
 	casez(bank_mode[4:3])
 		2'b00: chr_reg = {3'b000};                                   // $0000-$1FFF
@@ -381,7 +416,11 @@ always @* begin
 	endcase
 end
 wire [12:0] chr_val = chr_bank[chr_reg][12:0];
+`ifdef MISTER_DE25
 logic [12:0] chr_sel;
+`else
+wire [12:0] chr_sel;
+`endif
 always @* begin
 	casez({romtables, bank_mode[4:3]})
 		3'b000: chr_sel = {chr_val[9:0],  chr_ain[12:10]};    //

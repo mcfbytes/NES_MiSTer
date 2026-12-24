@@ -1,6 +1,8 @@
 // MMC5 Mapper aka "WTF were they thinking?!"
 
+`ifdef MISTER_DE25
 import regs_savestates::*;
+`endif
 module MMC5(
 	input        clk,         // System clock
 	input        ce,          // M2 ~cpu_clk
@@ -44,7 +46,11 @@ module MMC5(
 	input         Savestate_MAPRAMRdEn,
 	input         Savestate_MAPRAMWrEn,
 	input  [7:0]  Savestate_MAPRAMWriteData,
+`ifdef MISTER_DE25
 	output logic [7:0]  Savestate_MAPRAMReadData
+`else
+	output [7:0]  Savestate_MAPRAMReadData
+`endif
 );
 
 assign prg_aout_b   = enable ? prg_aout : 22'hZ;
@@ -69,7 +75,11 @@ reg [7:0] chr_data, prg_dout;
 wire vram_ce;
 wire [15:0] flags_out = {12'h0, 1'b1, 1'b0, prg_bus_write, has_chr_dout};
 wire irq;
+`ifdef MISTER_DE25
 logic prg_bus_write, has_chr_dout;
+`else
+wire prg_bus_write, has_chr_dout;
+`endif
 wire [15:0] audio = audio_in;
 
 reg [1:0] prg_mode, chr_mode;
@@ -745,13 +755,16 @@ APU mmc5apu(
 	.MMC5           (1),
 	.clk            (clk),
 	.ce             (ce),
+	.cpu_phi1       (1'b0),
 	.PHI2           (phi2),
 	.CS             (apu_cs),
 	.reset          (~enable | SaveStateBus_load),
+	.aclk_overlap   (1'b0),
 	.ADDR           (addr_in[4:0]),
 	.DIN            (data_in),
 	.DOUT           (data_out),
 	.RW             (~wren),
+	.DBG            (1'b0),
 	.audio_channels (5'b10011),
 	.Sample         (audio),
 	.DmaReq         (DmaReq),
@@ -772,6 +785,11 @@ defparam mmc5apu.SSREG_INDEX_TOP  = SSREG_INDEX_SNDMAP1;
 defparam mmc5apu.SSREG_INDEX_DMC1 = SSREG_INDEX_SNDMAP2;
 defparam mmc5apu.SSREG_INDEX_DMC2 = SSREG_INDEX_SNDMAP3;
 defparam mmc5apu.SSREG_INDEX_FCT  = SSREG_INDEX_SNDMAP4;
+defparam mmc5apu.SSREG_INDEX_CH1  = SSREG_INDEX_SNDMAP6;
+defparam mmc5apu.SSREG_INDEX_CH2  = SSREG_INDEX_SNDMAP7;
+defparam mmc5apu.SSREG_INDEX_CH3  = SSREG_INDEX_SNDMAP8;
+defparam mmc5apu.SSREG_INDEX_CH4  = SSREG_INDEX_SNDMAP9;
+defparam mmc5apu.SSREG_INDEX_CH5  = SSREG_INDEX_SNDMAP10;
 
 // savestates
 localparam SAVESTATE_MODULES    = 2;

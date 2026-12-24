@@ -41,11 +41,14 @@ module sdram
 
 	// cpu/chipset interface
 	input             init,			// init signal after FPGA config to initialize RAM
+	input             hold,			// issue only NOPs and start no access (clocks being switched)
+	output            ready,			// initialised and serving requests
 	input             clk,			// sdram is accessed at up to 128MHz
 `ifdef MISTER_DE25
 	input             clk_ph,		// clk at the phase SDRAM_CLK needs (the core's pll, de25/core_mhz)
-	input             ch2_ok,		// clk domain, 0 around a PPU slot: ch2 must not start there (RASCAS_DELAY=2
-	                         		// would push the PPU read past its latch edge)
+	input             phase,		// toggles on every edge of the requesters' clock
+	input             pal,			// that clock is clk/3, not clk/4 (static)
+	input             ch2_ok,		// requesters' clock, 0 when a ch0 or ch1 request may come before a ch2 access ends
 `endif
 
 	input      [24:0] ch0_addr,
@@ -114,29 +117,63 @@ wire [2:0] rd,wr;
 reg [15:0] dq_out;
 reg        dq_oe = 0;
 assign SDRAM_DQ = dq_oe ? dq_out : 16'bZ;
-`endif
 
-`ifdef MISTER_DE25
-// requests come from clk with 2 clk85 cycles to settle (NES.sdc); acting one clk85 early could latch an unsettled address
+// requests settle within 2 clocks of the requesters' edge E (NES_DE25.sdc): take them at E+2 exactly, and hold them
+reg  [1:0] ph_q = 0;
+always @(posedge clk) ph_q <= {ph_q[0], phase};
+wire samp = ^ph_q;
+
 reg  [5:0] req_q = 0;
-always @(posedge clk) req_q <= {ch2_rd, ch1_rd, ch0_rd, ch2_wr, ch1_wr, ch0_wr};
-assign {rd, wr} = req_q;
+reg        ref_q = 0;
+reg [98:0] arg_q;
+wire       ref_v;
+wire [24:0] a0, a1, a2;
+wire  [7:0] d0, d1, d2;
+assign {rd, wr} = samp ? {ch2_rd, ch1_rd, ch0_rd, ch2_wr, ch1_wr, ch0_wr} : req_q;
+assign ref_v = samp ? refresh : ref_q;
+assign {a2, a1, a0, d2, d1, d0} = samp ? {ch2_addr, ch1_addr, ch0_addr, ch2_din, ch1_din, ch0_din} : arg_q;
+always @(posedge clk) if(samp) begin
+	req_q <= {rd, wr};
+	ref_q <= refresh;
+	arg_q <= {ch2_addr, ch1_addr, ch0_addr, ch2_din, ch1_din, ch0_din};
+end
 `else
 assign rd = {ch2_rd, ch1_rd, ch0_rd};
 assign wr = {ch2_wr, ch1_wr, ch0_wr};
 `endif
 
 // access manager
+`ifdef MISTER_DE25
 reg [24:1] last_a[3] = '{'1,'1,'1};
 
+`endif
 always @(posedge clk) begin
 	reg old_ref;
 	reg  [2:0] old_rd,old_wr;//,rd,wr;
+`ifndef MISTER_DE25
+	reg [24:1] last_a[3] = '{'1,'1,'1};
+`endif
 
 	old_rd <= old_rd & rd;
 	old_wr <= old_wr & wr;
 
-	if(state == STATE_IDLE && mode == MODE_NORMAL) begin
+`ifdef MISTER_DE25
+	if (state == STATE_READY) begin
+		ch0_busy <= 0;
+		ch1_busy <= 0;
+		ch2_busy <= 0;
+	end
+
+	if(mode != MODE_NORMAL || state != STATE_IDLE || reset) begin
+		state <= state + 1'd1;
+		if(state == STATE_LAST) state <= STATE_IDLE;
+	end
+
+	// at the PAL clocks the next access starts in the last state of the one before (7 clocks apart, 87.7 ns)
+	if((state == STATE_IDLE || (pal && state == STATE_READY)) && mode == MODE_NORMAL && !reset && !hold) begin
+`else
+	if(state == STATE_IDLE && mode == MODE_NORMAL && !hold) begin
+`endif
 		ram_req <= 0;
 		we <= 0;
 		ch0_busy <= 0;
@@ -146,10 +183,17 @@ always @(posedge clk) begin
 			old_rd[0] <= rd[0];
 			old_wr[0] <= wr[0];
 			we <= wr[0];
+`ifdef MISTER_DE25
+			{bank,a} <= a0;
+			data <= {d0,d0};
+			ram_req <= wr[0] || (last_a[0] != a0[24:1]);
+			last_a[0] <= wr[0] ? '1 : a0[24:1];
+`else
 			{bank,a} <= ch0_addr;
 			data <= {ch0_din,ch0_din};
 			ram_req <= wr[0] || (last_a[0] != ch0_addr[24:1]);
 			last_a[0] <= wr[0] ? '1 : ch0_addr[24:1];
+`endif
 			ch0_busy <= 1;
 			state <= STATE_START;
 		end
@@ -157,34 +201,53 @@ always @(posedge clk) begin
 			old_rd[1] <= rd[1];
 			old_wr[1] <= wr[1];
 			we <= wr[1];
+`ifdef MISTER_DE25
+			{bank,a} <= a1;
+			data <= {d1,d1};
+			ram_req <= wr[1] || (last_a[1] != a1[24:1]);
+			last_a[1] <= wr[1] ? '1 : a1[24:1];
+`else
 			{bank,a} <= ch1_addr;
 			data <= {ch1_din,ch1_din};
 			ram_req <= wr[1] || (last_a[1] != ch1_addr[24:1]);
 			last_a[1] <= wr[1] ? '1 : ch1_addr[24:1];
+`endif
 			ch1_busy <= 1;
 			state <= STATE_START;
 		end
 `ifdef MISTER_DE25
-		else if(((~old_rd[2] & rd[2]) | (~old_wr[2] & wr[2])) && ch2_ok) begin
+		else if(((~old_rd[2] & rd[2]) | (~old_wr[2] & wr[2])) && ch2_ok && samp) begin
 `else
 		else if((~old_rd[2] & rd[2]) | (~old_wr[2] & wr[2])) begin
 `endif
 			old_rd[2] <= rd[2];
 			old_wr[2] <= wr[2];
 			we <= wr[2];
+`ifdef MISTER_DE25
+			{bank,a} <= a2;
+			data <= {d2,d2};
+			ram_req <= wr[2] || (last_a[2] != a2[24:1]);
+			last_a[2] <= wr[2] ? '1 : a2[24:1];
+`else
 			{bank,a} <= ch2_addr;
 			data <= {ch2_din,ch2_din};
 			ram_req <= wr[2] || (last_a[2] != ch2_addr[24:1]);
 			last_a[2] <= wr[2] ? '1 : ch2_addr[24:1];
+`endif
 			ch2_busy <= 1;
 			state <= STATE_START;
 		end
+`ifdef MISTER_DE25
+		else if (ref_v) begin
+`else
 		else if (refresh) begin
+`endif
 			ram_req <= 1'b0;
 			we      <= 1'b0;
 			state   <= STATE_START;
 		end
 	end
+`ifndef MISTER_DE25
 
 	if (state == STATE_READY) begin
 		ch0_busy <= 0;
@@ -196,6 +259,7 @@ always @(posedge clk) begin
 		state <= state + 1'd1;
 		if(state == STATE_LAST) state <= STATE_IDLE;
 	end
+`endif
 end
 
 localparam MODE_NORMAL = 2'b00;
@@ -206,8 +270,14 @@ localparam MODE_PRE    = 2'b11;
 // initialization 
 reg [1:0] mode;
 reg [4:0] reset=5'h1f;
+`ifdef MISTER_DE25
 reg       init_old=0;
+`endif
+assign ready = (mode == MODE_NORMAL) && !reset;
 always @(posedge clk) begin
+`ifndef MISTER_DE25
+	reg init_old=0;
+`endif
 	init_old <= init;
 
 	if(init_old & ~init) reset <= 5'h1f;
@@ -263,6 +333,7 @@ always @(posedge clk) begin
 
 		                          default: {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_NOP;
 	endcase
+	if(hold) {SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_NOP;
 
 	casex({ram_req,mode,state})
 		{1'b1,  MODE_NORMAL, STATE_START}: SDRAM_A <= a[13:1];
@@ -346,7 +417,6 @@ sdramclk_ddr
 	.sclr(1'b0),
 	.sset(1'b0)
 );
-
 `endif
 
 endmodule

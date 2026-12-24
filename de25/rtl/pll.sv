@@ -18,34 +18,38 @@
 
 `default_nettype none
 
-// CONTRACT. The module NES.sv instantiates as `pll` under MISTER_DE25, with its ports. It wraps de25_pll_core, an
-// IOPLL made by de25/ip/make-ip.sh for de25/core_mhz: outclk_0 clk85 (85.909091 MHz), outclk_1 CLK_VIDEO (clk85/2),
-// outclk_2 clk (clk85/4) and outclk_3 clk85 at +208 degrees (6747 ps, set with tRCD 2 in rtl/sdram.sv), the SDRAM
-// clock. The NTSC clock only: the IOPLL is Integer-N with no reconfiguration, so there is no pll_cfg and PAL runs on
-// the NTSC clock.
-// Its reset: refclk is CLK_50M, de25_top's stage-2 clock (BF23 through the gate that fab_clk_en opens on the first
-// FABRIC_CTRL.RELEASE), so it has no edge before the release. `por` starts at its configuration value (all ones)
-// and counts down on refclk, so the IOPLL is held in reset from configuration until 15 reference cycles after the
-// release, and locks to a running reference. NES.sv ties `rst` to 0 and emu has no stage-2 reset port, so a warm
-// reboot does not reset this PLL: it keeps running, as the DE10's does.
-// `por` has no reset input by design: it is this clock's power-on reset.
+// The core's `pll` under MISTER_DE25: one IOPLL per region and four glitch-free selectors, `pal` = 1 for PAL and
+// Dendy. outclk_0 clk85, _1 CLK_VIDEO, _2 clk, _3 clk85 6747 ps later. docs/DE25-NES.md has the contract.
 
 module pll
 (
 	input  wire refclk,
 	input  wire rst,
+	input  wire pal,       // a register, any clock domain: the selectors take it into each input's own
 	output wire outclk_0,
 	output wire outclk_1,
 	output wire outclk_2,
 	output wire outclk_3,
-	output wire locked
+	output wire locked     // the selected PLL's
 );
 
 reg [3:0] por = 4'hF;
 always @(posedge refclk) if (por != 4'd0) por <= por - 4'd1;
+wire pll_rst = rst | (por != 4'd0);
 
-de25_pll_core pll_core(.refclk(refclk), .rst(rst | (por != 4'd0)), .outclk_0(outclk_0), .outclk_1(outclk_1),
-	.outclk_2(outclk_2), .outclk_3(outclk_3), .locked(locked));
+wire [3:0] ntsc, palc;
+wire       locked_ntsc, locked_pal;
+
+de25_pll_core pll_core(.refclk(refclk), .rst(pll_rst), .outclk_0(ntsc[0]), .outclk_1(ntsc[1]),
+	.outclk_2(ntsc[2]), .outclk_3(ntsc[3]), .locked(locked_ntsc));
+de25_pll_vid_alt pll_pal(.refclk(refclk), .rst(pll_rst), .outclk_0(palc[0]), .outclk_1(palc[1]),
+	.outclk_2(palc[2]), .outclk_3(palc[3]), .locked(locked_pal));
+assign locked = pal ? locked_pal : locked_ntsc;
+
+de25_clkmux sel_ram  (.inclk0x(ntsc[0]), .inclk1x(palc[0]), .clkselect(pal), .ena(1'b1), .outclk(outclk_0));
+de25_clkmux sel_vid  (.inclk0x(ntsc[1]), .inclk1x(palc[1]), .clkselect(pal), .ena(1'b1), .outclk(outclk_1));
+de25_clkmux sel_clk  (.inclk0x(ntsc[2]), .inclk1x(palc[2]), .clkselect(pal), .ena(1'b1), .outclk(outclk_2));
+de25_clkmux sel_ramph(.inclk0x(ntsc[3]), .inclk1x(palc[3]), .clkselect(pal), .ena(1'b1), .outclk(outclk_3));
 
 endmodule
 
