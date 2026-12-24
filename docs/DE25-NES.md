@@ -23,6 +23,8 @@ both always running, and four glitch-free selectors (`de25/rtl/pll.sv`, `de25_cl
 PAL is 32 ppm fast, the closest one integer IOPLL gets from 50 MHz. `rtl/pll_region.sv` is upstream's and unmodified:
 its reconfiguration writes go nowhere and its `pal_applied`, the last step of its sequence, moves the selectors. From
 0.6 us before to 5 us after, it holds the SDRAM controller at NOP, the core in reset and downloads stalled.
+BENCH: eight region switches with behavioural PLLs and selectors lose no SDRAM data and issue no command within 0.9 us
+before or 5 us after the clocks move.
 `make-ip.sh` writes the PAL PLL and the selector only beside a `de25/vid_mhz`, so that file repeats `core_mhz`; the
 `de25_pll_vid` it makes is not in the qsf. Two PLLs and four selectors have not been fitted yet (UNMEASURED).
 
@@ -36,7 +38,8 @@ they stay 8 apart (93.1 ns).
 
 BENCH (2026-12-24, Verilator, the real `NES` module and controller, a program that reads VRAM and runs DMC and
 OAM DMA while rendering, channel 2 busy): clk85 edges from the data's arrival to the clk edge that uses it, worst over
-all alignments and release points tried. The multicycle constraint needs 2.
+all alignments and release points tried, with every read and write checked against the chip. The multicycle constraint
+needs 2. The controller of the first DE25 release returns wrong data in the same bench: it must not be brought back.
 
 | | NTSC, Vs. | PAL | Dendy |
 |---|---|---|---|
