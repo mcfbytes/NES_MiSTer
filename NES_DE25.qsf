@@ -72,9 +72,9 @@ set_global_assignment -name IP_FILE de25/ip/de25_pll_ddr.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_pix.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_audio.ip
 set_global_assignment -name IP_FILE de25/ip/de25_pll_core.ip
-# the core's PAL and Dendy clocks and the selector between the two regions' (de25/vid_alt_mhz, de25/rtl/pll.sv)
+# the core's PAL and Dendy clocks, and the region selector: without an enable port, or the fit finds no clock gate (docs/DE25-NES.md)
 set_global_assignment -name IP_FILE de25/ip/de25_pll_vid_alt.ip
-set_global_assignment -name IP_FILE de25/ip/de25_clkmux.ip
+set_global_assignment -name IP_FILE de25/ip_core/nes_clkmux.ip
 # pll_ddr is not at the Template's IOPLL_X121_Y31_N846: a PLL there, beside the SDRAM pads (banks 6G and 6H), moves
 # the analyser's figures for their registers by 0.2 ns; with none there the pads are timed as in de25-nes-20261208
 set_location_assignment IOPLL_X121_Y6_N846 -to "sys_top|pll_ddr|de25_pll_ddr|tennm_ph2_iopll"

@@ -43,3 +43,5 @@ c5_pin_model_dump.txt
 /qdb/
 /tmp-clearbox/
 /.quartus-run/
+# the core's own IP RTL quartus_ipgenerate writes (de25/ip_core/*.ip are committed)
+/de25/ip_core/*/

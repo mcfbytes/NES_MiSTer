@@ -12,7 +12,7 @@ upstream's files with only the listed edits. When upstream changes, pass the new
 ## Clocks
 
 The DE10 retunes one PLL between NTSC and PAL/Dendy. No IOPLL on this board can be retuned that way, so there are two,
-both always running, and four glitch-free selectors (`de25/rtl/pll.sv`, `de25_clkmux`):
+both always running, and four glitch-free selectors (`de25/rtl/pll.sv`, `nes_clkmux`):
 
 | | NTSC (`de25/core_mhz`) | PAL, Dendy (`de25/vid_alt_mhz`) | DE10 PAL |
 |---|---|---|---|
@@ -25,8 +25,14 @@ its reconfiguration writes go nowhere and its `pal_applied`, the last step of it
 0.6 us before to 5 us after, it holds the SDRAM controller at NOP, the core in reset and downloads stalled.
 BENCH: eight region switches with behavioural PLLs and selectors lose no SDRAM data and issue no command within 0.9 us
 before or 5 us after the clocks move.
-`make-ip.sh` writes the PAL PLL and the selector only beside a `de25/vid_mhz`, so that file repeats `core_mhz`; the
-`de25_pll_vid` it makes is not in the qsf. Two PLLs and four selectors have not been fitted yet (UNMEASURED).
+`make-ip.sh` writes the PAL PLL only beside a `de25/vid_mhz`, so that file repeats `core_mhz`; the `de25_pll_vid` and
+`de25_clkmux` it also makes are not in the qsf.
+
+The selector is the core's own IP, `de25/ip_core/nes_clkmux.ip`: the framework's `de25_clkmux` without its enable port.
+A selector with the enable needs a clock gate, and beside the shell only one finds a site. COMPILE (the Minimig port's
+G1 probes, 2026-12-20): two or three selectors with the enable failed placement (Errors 175001, 175006, 24403) at every
+PLL site tried; three without it fit, use no clock gate and meet timing. Four, as here, and the PAL PLL at
+`IOPLL_X63_Y0_N84` have not been fitted (UNMEASURED).
 
 ## SDRAM
 

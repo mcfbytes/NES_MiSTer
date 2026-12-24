@@ -46,10 +46,10 @@ de25_pll_vid_alt pll_pal(.refclk(refclk), .rst(pll_rst), .outclk_0(palc[0]), .ou
 	.outclk_2(palc[2]), .outclk_3(palc[3]), .locked(locked_pal));
 assign locked = pal ? locked_pal : locked_ntsc;
 
-de25_clkmux sel_ram  (.inclk0x(ntsc[0]), .inclk1x(palc[0]), .clkselect(pal), .ena(1'b1), .outclk(outclk_0));
-de25_clkmux sel_vid  (.inclk0x(ntsc[1]), .inclk1x(palc[1]), .clkselect(pal), .ena(1'b1), .outclk(outclk_1));
-de25_clkmux sel_clk  (.inclk0x(ntsc[2]), .inclk1x(palc[2]), .clkselect(pal), .ena(1'b1), .outclk(outclk_2));
-de25_clkmux sel_ramph(.inclk0x(ntsc[3]), .inclk1x(palc[3]), .clkselect(pal), .ena(1'b1), .outclk(outclk_3));
+nes_clkmux sel_ram(.inclk0x(ntsc[0]), .inclk1x(palc[0]), .clkselect(pal), .outclk(outclk_0));
+nes_clkmux sel_vid(.inclk0x(ntsc[1]), .inclk1x(palc[1]), .clkselect(pal), .outclk(outclk_1));
+nes_clkmux sel_clk(.inclk0x(ntsc[2]), .inclk1x(palc[2]), .clkselect(pal), .outclk(outclk_2));
+nes_clkmux sel_ramph(.inclk0x(ntsc[3]), .inclk1x(palc[3]), .clkselect(pal), .outclk(outclk_3));
 
 endmodule
 

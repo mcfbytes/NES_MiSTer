@@ -41,5 +41,5 @@ set_false_path -from [get_registers -nowarn {*|emu|downloading*}]
 # the PLLs' locked outputs, asynchronous, into the first of two flops
 set_false_path -to [get_registers -nowarn {*|emu|sdram_init_sr[0]}]
 set_false_path -to [get_registers -nowarn {*|emu|pll_region|lock_c[0]}]
-# the region selectors take their select into each input clock's domain themselves (de25_clkmux, glitch-free)
+# the region selectors take their select into each input clock's domain themselves (nes_clkmux, glitch-free)
 set_false_path -from [get_registers -nowarn {*|emu|pll_region|pal_c[1]}] -to [get_registers -nowarn {*|emu|pll|sel_*}]
