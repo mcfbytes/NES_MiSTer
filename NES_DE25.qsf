@@ -35,10 +35,8 @@ set_global_assignment -name SOURCE_TCL_SCRIPT_FILE de25/de25_pins.tcl
 # The board and the LW link: every DE25 core builds the LW floor (the pair is its link to the HPS).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_LW=1"
-# the NES core's LW tiers: pads (L1) and the status back-channel (L2). No MISTER_LW_OSD: the host refuses an LW OSD on
-# this board, with no fallback to the link
+# the NES core's LW tier: pads (L1). The DE10's MISTER_LW_EVT and MISTER_LW_OSD: de25/macro_disposition
 set_global_assignment -name VERILOG_MACRO "MISTER_LW_PAD=1"
-set_global_assignment -name VERILOG_MACRO "MISTER_LW_EVT=1"
 # Video, audio and DDR (ascal, the scan-out block, de25_hdmi_out, audio_out, ddr_axi4, the PLLs) with SHELL_CAPS bits
 # 1-4; without it the build is compile 1's shape (no picture, no DDR master).
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
@@ -46,7 +44,7 @@ set_global_assignment -name VERILOG_MACRO "MISTER_DE25_VIDEO=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_DE25_SI5332=1"
 # The OCRAM mailbox (docs/OCRAM_MAILBOX.md, docs/DE25.md "The OCRAM mailbox"): the HPS's fpga2hps port to on-chip RAM,
 # a master on clk_ddr. MISTER_OCRAM is the floor (the master, its poller and hello, the core-to-host ring, one GPI bit)
-# and needs MISTER_DE25_VIDEO. The tiers below each need the floor and ride on it; LW pads and LW events stay as they are.
+# and needs MISTER_DE25_VIDEO. The tiers below each need the floor and ride on it; LW pads stay as they are.
 set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM=1"
 # the classic OSD's rows from the OSD ring into the osd's buffer, instead of SPI row writes. NES has no MISTER_LW_OSD.
 set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_OSD=1"
@@ -56,7 +54,7 @@ set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_OSD=1"
 # ioctl_wait is registered from it, same clock as hps_io), so GAP 5 leaves one cycle of margin (the default 4 has none).
 set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_FIO=1"
 set_global_assignment -name VERILOG_MACRO "MISTER_OCRAM_FIO_GAP=5"
-# Not on this board: MISTER_DUAL_SDRAM. Not set here: MISTER_OCRAM_EVT (it excludes MISTER_LW_EVT, which NES keeps),
+# Not on this board: MISTER_DUAL_SDRAM. Not set here: MISTER_OCRAM_EVT (no host uses it),
 # MISTER_OCRAM_SECTOR_SLOT and the mount slots (NES has no disc or mounted image), MISTER_OCRAM_DIAG (test cores only).
 # The framework's other LW macros (Template.qsf) apply as they do there.
 

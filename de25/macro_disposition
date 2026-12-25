@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What became of each macro of the DE10 project that this build does not set alike (de25/tools/port-check.py).
+#   <MACRO>|not set|<reason>     or     <MACRO>|<other value>|<reason>
+LW_DIAG|not set|0 in NES.qsf, and no file reads it
+MISTER_LW_EVT|not set|no host uses the LW events (docs/DE25.md); the status words stay on the link
+MISTER_LW_OSD|not set|the OSD's rows come through the OCRAM mailbox (MISTER_OCRAM_OSD)
