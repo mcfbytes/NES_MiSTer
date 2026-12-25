@@ -1234,7 +1234,12 @@ reg [1:0] sdram_init_sr = 2'b11;
 always @(posedge clk85) sdram_init_sr <= {sdram_init_sr[0], !clock_locked};
 wire sdram_init = sdram_init_sr[1];
 // toggles every clk: the SDRAM controller finds clk's edges with it (rtl/sdram.sv)
+`ifdef MISTER_DE25
+// Kept apart from equal toggles: NES_DE25.sdc times it by name.
+(* preserve, dont_merge *) reg sdram_phase = 0;
+`else
 reg sdram_phase = 0;
+`endif
 always @(posedge clk) sdram_phase <= ~sdram_phase;
 
 `endif
