@@ -338,6 +338,7 @@ reg save_wait;
 wire pll_busy;
 wire [1:0] ss_slot;
 wire statusUpdate;
+reg save_we = 0;
 `endif
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
@@ -386,6 +387,9 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.img_mounted(img_mounted),
 	.img_readonly(img_readonly),
 	.img_size(img_size),
+`ifdef MISTER_DE25
+	.save_idle(~save_we),
+`endif
 
 	.ps2_key(ps2_key),
 
@@ -1340,6 +1344,14 @@ always @(posedge clk) begin
 	if(~bk_busy | save_busy | bram_en) {save_rd, save_wr} <= 0;
 end
 
+`ifdef MISTER_DE25
+// every write to what a save holds, for the host: cart RAM or a flash cart's ROM in SDRAM, the EEPROM, a savestate, a load.
+// Not save_written: it misses cart RAM banked in at $8000 and up (MMC5).
+always @(posedge clk)
+	save_we <= (cpu_write & (cpu_addr[24:18] == 7'b0001111 | mapper_has_flashsaves)) | bram_write |
+	           (sleep_savestate & Savestate_SDRAMWrEn) | (sd_ack & sd_buff_wr);
+
+`endif
 reg bk_pending;
 `ifndef MISTER_DE25
 wire save_written, mapper_has_flashsaves;

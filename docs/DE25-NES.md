@@ -57,3 +57,11 @@ needs 2. The controller of the first DE25 release returns wrong data in the same
 
 Quartus Prime Pro leaves a byte-enabled true dual-port RAM in logic (Info 276007). `nes_wide_ram`
 (`de25/rtl/nes_ram_a5.sv`) is one RAM per byte, for the PPU's OAM and the composite decoder's line store.
+
+## Saves
+
+`save_idle` (DE25.md, "Telling the host that a save has changed") is the inverse of `save_we` in `NES.sv`: a CPU write to
+cart RAM in SDRAM, or anywhere in a cart with flash saves; a write to the EEPROM RAM; a savestate's SDRAM writes; a
+load from the host. The mapper's `save_written` is not used: it misses cart RAM mapped at $8000 and up, which MMC5
+allows. A game that uses cart RAM as work RAM reports a write all the time, and the host fetches as before.
+READ from the source; not run on a board.
